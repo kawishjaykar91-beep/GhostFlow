@@ -1,0 +1,8 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+psutil==6.1.1
+pynput==1.7.7
+pywebview==5.3.2
+pystray==0.19.5
+pillow
+websockets==14.1

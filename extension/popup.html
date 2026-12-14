@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>GhostFlow</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 260px;
+      background: #09090b;
+      color: #f4f4f5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+      padding: 16px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.3px;
+    }
+    .badge {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: #18181b;
+      border: 1px solid #27272a;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #52525b;
+    }
+    .dot.online { background: #10b981; }
+    .card {
+      background: #18181b;
+      border: 1px solid #27272a;
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+    }
+    .label {
+      font-size: 10px;
+      text-transform: uppercase;
+      color: #71717a;
+      margin-bottom: 4px;
+    }
+    .value {
+      font-size: 12px;
+      color: #e4e4e7;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .btn {
+      display: block;
+      width: 100%;
+      text-align: center;
+      text-decoration: none;
+      background: #4f46e5;
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 8px;
+      border-radius: 8px;
+    }
+    .btn:hover { background: #6366f1; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <span class="title">GhostFlow</span>
+    <span class="badge">
+      <span id="status-dot" class="dot"></span>
+      <span id="status-text">Offline</span>
+    </span>
+  </div>
+
+  <div class="card">
+    <div class="label">Active Tab</div>
+    <div id="tab-info" class="value">Waiting...</div>
+  </div>
+
+  <a class="btn" href="http://127.0.0.1:4173" target="_blank">Open Dashboard</a>
+
+  <script src="popup.js"></script>
+</body>
+</html>
