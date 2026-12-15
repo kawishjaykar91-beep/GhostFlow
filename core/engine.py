@@ -14,6 +14,8 @@ from core.win_tracker import (
 from core.ghost_cursor import GhostCursorMonitor
 
 NOTIF_PREFIX_RE = re.compile(r"^\(\d+\)\s*")
+PWA_YT_PREFIX_RE = re.compile(r"^youtube\s*[-–—]\s*", re.IGNORECASE)
+TAB_YT_SUFFIX_RE = re.compile(r"\s*[-–—]\s*youtube$", re.IGNORECASE)
 WHITESPACE_RE = re.compile(r"\s+")
 CLIENT_TIMEOUT_SEC = 25.0
 
@@ -36,11 +38,26 @@ BARE_BROWSER_TITLES = {
     "chromium",
 }
 
+GENERIC_YT_TITLES = {"", "youtube", "shorts", "home", "subscriptions"}
+
+
+def _normalize_domain(domain: str) -> str:
+    d = (domain or "").strip().lower()
+    if d.startswith("www."):
+        d = d[4:]
+    if d in ("m.youtube.com", "youtu.be"):
+        return "youtube.com"
+    return d
+
 
 def _normalize_title(text: str) -> str:
     if not text:
         return ""
     cleaned = NOTIF_PREFIX_RE.sub("", text.strip())
+    cleaned = PWA_YT_PREFIX_RE.sub("", cleaned)
+    cleaned = NOTIF_PREFIX_RE.sub("", cleaned.strip())
+    cleaned = TAB_YT_SUFFIX_RE.sub("", cleaned)
+    cleaned = cleaned.rstrip(".… ").strip()
     return WHITESPACE_RE.sub(" ", cleaned).lower()
 
 
@@ -56,6 +73,20 @@ def _is_bare_browser_title(app_name: str, normalized_title: str) -> bool:
         return True
     stem = (app_name or "").lower().removesuffix(".exe").strip()
     return bool(stem and normalized_title == stem)
+
+
+def _titles_overlap(a: str, b: str) -> int:
+    if not a or not b:
+        return 0
+    if a == b:
+        return 100
+    if a in b or b in a:
+        return 80
+    if len(a) >= 12 and a[:18] in b:
+        return 60
+    if len(b) >= 12 and b[:18] in a:
+        return 60
+    return 0
 
 
 class ActivityEngine:
@@ -130,9 +161,11 @@ class ActivityEngine:
                 "is_short",
                 "is_playing",
             ):
-                if key in payload and state.get(key) != payload[key]:
-                    state[key] = payload[key]
-                    changed = True
+                if key in payload:
+                    val = _normalize_domain(payload[key]) if key == "domain" else payload[key]
+                    if state.get(key) != val:
+                        state[key] = val
+                        changed = True
 
             state["last_ping"] = now
             if changed or state["last_change"] == 0.0:
@@ -170,52 +203,59 @@ class ActivityEngine:
 
         win_l = (window_title or "").lower()
         fb_title_n = _normalize_title(fallback.get("page_title", "") or window_title)
-        fb_domain = (fallback.get("domain", "") or "").lower()
+        fb_content_n = _normalize_title(fallback.get("content_title", ""))
+        fb_domain = _normalize_domain(fallback.get("domain", ""))
+        fb_is_generic_yt = fb_domain == "youtube.com" and fb_title_n in GENERIC_YT_TITLES
 
         best_client = None
         best_score = 0
+        best_change = -1.0
 
         for st in alive:
             score = 0
             ext_title_n = _normalize_title(st.get("page_title", ""))
             ext_content_n = _normalize_title(st.get("content_title", ""))
-            ext_domain = (st.get("domain", "") or "").lower()
+            ext_domain = _normalize_domain(st.get("domain", ""))
+            ext_is_yt = ext_domain == "youtube.com" or ext_domain.endswith(".youtube.com")
 
-            if ext_title_n and fb_title_n:
-                if ext_title_n == fb_title_n:
-                    score += 100
-                elif ext_title_n in fb_title_n or fb_title_n in ext_title_n:
-                    score += 80
-                elif len(ext_title_n) >= 12 and ext_title_n[:18] in fb_title_n:
-                    score += 60
+            title_score = max(
+                _titles_overlap(ext_title_n, fb_title_n),
+                _titles_overlap(ext_content_n, fb_title_n),
+                _titles_overlap(ext_content_n, fb_content_n),
+            )
+            score += title_score
 
-            if ext_content_n and fb_title_n:
-                if ext_content_n in fb_title_n:
-                    score += 70
-                elif len(ext_content_n) >= 10 and ext_content_n[:16] in fb_title_n:
-                    score += 50
-
-            if fb_domain == "youtube.com" and (
-                ext_domain == "youtube.com" or ext_domain.endswith(".youtube.com")
-            ):
-                score += 40
+            if fb_domain == "youtube.com" and ext_is_yt:
+                if title_score > 0:
+                    score += 40
+                elif fb_is_generic_yt or ext_title_n in GENERIC_YT_TITLES:
+                    score += 45
+                    if st.get("is_playing"):
+                        score += 20
+                # If both sides have distinct non-generic video titles with zero overlap,
+                # do not match (prevents cross-browser YouTube collisions).
 
             root = _domain_root(ext_domain)
-            if len(root) >= 3 and root in fb_title_n:
+            if root and root != "youtube" and len(root) >= 3 and root in fb_title_n:
                 score += 25
 
-            if st.get("is_incognito") and any(
+            if score > 0 and st.get("is_incognito") and any(
                 tok in win_l for tok in ("inprivate", "incognito", "private")
             ):
                 score += 30
 
-            if score > best_score:
+            if score > 0 and st.get("is_playing"):
+                score += 10
+
+            st_change = st.get("last_change", 0.0)
+            if score > best_score or (score == best_score and score > 0 and st_change > best_change):
                 best_score = score
+                best_change = st_change
                 best_client = st
 
         if best_score >= 60:
             return best_client
-        if is_browser and best_score > 0:
+        if is_browser and best_score >= 25:
             return best_client
 
         # Minimal-titlebar browsers (e.g. Comet/Arc showing only "Comet" or fullscreen)
@@ -267,7 +307,7 @@ class ActivityEngine:
             and matched_client.get("content_type") == "youtube_video"
             and matched_client.get("content_id")
         )
-        ext_domain_l = (matched_client.get("domain", "") if matched_client else "").lower()
+        ext_domain_l = _normalize_domain(matched_client.get("domain", "") if matched_client else "")
         ext_is_yt_domain = ext_domain_l == "youtube.com" or ext_domain_l.endswith(".youtube.com")
         ext_title_fb = (
             parse_browser_window_title(matched_client.get("page_title", ""))
@@ -330,7 +370,9 @@ class ActivityEngine:
                     domain = "private-browsing"
                     page_title = "Private Window"
                 else:
-                    domain = matched_client.get("domain", "") or fallback.get("domain", "")
+                    domain = _normalize_domain(
+                        matched_client.get("domain", "") or fallback.get("domain", "")
+                    )
                     page_title = matched_client.get("page_title", "") or fallback.get("page_title", "")
 
                     if ext_has_yt:
@@ -366,7 +408,7 @@ class ActivityEngine:
                     domain = "private-browsing"
                     page_title = "Private Window"
                 else:
-                    domain = fallback.get("domain", "")
+                    domain = _normalize_domain(fallback.get("domain", ""))
                     page_title = fallback.get("page_title", "")
                     if fallback.get("content_type") == "youtube_video" and fallback.get("content_id"):
                         content_type = "youtube_video"
@@ -408,17 +450,35 @@ class ActivityEngine:
 
     @staticmethod
     def _is_metadata_refinement(current: dict, snapshot: dict, now: float) -> bool:
-        """Avoid splitting a fresh YouTube slice while title/channel/meta finish loading."""
-        if not current.get("content_id"):
+        """Avoid splitting a fresh YouTube slice while title/channel/meta/extension ID finish loading."""
+        if current.get("is_idle") or snapshot.get("is_idle"):
             return False
-        if (now - current["start_ts"]) > 6.0:
+        if current.get("domain") != "youtube.com" or snapshot.get("domain") != "youtube.com":
             return False
-        return (
-            current.get("app_name") == snapshot.get("app_name")
-            and current.get("domain") == snapshot.get("domain")
-            and current.get("content_id") == snapshot.get("content_id")
-            and current.get("is_idle") == snapshot.get("is_idle")
-        )
+        if current.get("app_name") != snapshot.get("app_name"):
+            return False
+
+        cur_id = current.get("content_id", "")
+        snap_id = snapshot.get("content_id", "")
+        if not cur_id or not snap_id:
+            return False
+
+        age = now - current["start_ts"]
+
+        if cur_id == snap_id:
+            if age <= 15.0:
+                return True
+            if not current.get("content_channel") and snapshot.get("content_channel"):
+                return True
+            return False
+
+        if age <= 12.0 and cur_id.startswith("yt-title:") and snap_id.startswith("yt:"):
+            cur_t = _normalize_title(current.get("content_title", ""))
+            snap_t = _normalize_title(snapshot.get("content_title", ""))
+            if _titles_overlap(cur_t, snap_t) >= 60:
+                return True
+
+        return False
 
     def _commit_current_slice(self, end_ts: float) -> None:
         if self._current_slice is None:
@@ -481,6 +541,7 @@ class ActivityEngine:
                     self._current_slice["window_title"] = snapshot["window_title"]
                     self._current_slice["page_title"] = snapshot["page_title"]
                     self._current_slice["content_type"] = snapshot["content_type"]
+                    self._current_slice["content_id"] = snapshot["content_id"]
                     if snapshot["content_title"] and snapshot["content_title"].lower() != "youtube":
                         self._current_slice["content_title"] = snapshot["content_title"]
                     if snapshot["content_channel"]:

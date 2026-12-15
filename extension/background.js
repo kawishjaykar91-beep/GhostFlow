@@ -1,10 +1,13 @@
 const WS_URL = "ws://127.0.0.1:4173/ws/extension";
+const TRACKED_WINDOW_TYPES = ["normal", "app", "popup"];
 
 let ws = null;
 let isConnected = false;
 let reconnectTimer = null;
 let heartbeatTimer = null;
 let activeTabId = null;
+let lastFocusedWindowId = null;
+const ytStateByTab = new Map();
 
 let currentState = {
   is_incognito: false,
@@ -23,12 +26,20 @@ function extractDomain(url) {
   try {
     const parsed = new URL(url);
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.hostname.replace(/^www\./, "");
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+      if (host === "m.youtube.com" || host === "youtu.be") {
+        return "youtube.com";
+      }
+      return host;
     }
     return "";
   } catch {
     return "";
   }
+}
+
+function isYouTubeVideoDomain(domain) {
+  return domain === "youtube.com";
 }
 
 function sendState() {
@@ -110,24 +121,90 @@ function resetYouTubeFields() {
   currentState.is_playing = false;
 }
 
-async function syncActiveTab() {
+function applyYouTubeFields(msg) {
+  currentState.content_type = msg.content_type || "";
+  currentState.content_id = msg.content_id || "";
+  currentState.content_title = msg.content_title || "";
+  currentState.content_channel = msg.content_channel || "";
+  currentState.content_meta = msg.content_meta || "";
+  currentState.is_short = Boolean(msg.is_short);
+  currentState.is_playing = Boolean(msg.is_playing);
+}
+
+async function resolveActiveTab(preferredWindowId = null) {
+  if (
+    typeof preferredWindowId === "number" &&
+    preferredWindowId !== chrome.windows.WINDOW_ID_NONE
+  ) {
+    try {
+      const win = await chrome.windows.get(preferredWindowId, { populate: true });
+      if (win && TRACKED_WINDOW_TYPES.includes(win.type) && Array.isArray(win.tabs)) {
+        const active = win.tabs.find((t) => t.active);
+        if (active) return active;
+      }
+    } catch {
+    }
+  }
+
+  try {
+    const windows = await chrome.windows.getAll({
+      populate: true,
+      windowTypes: TRACKED_WINDOW_TYPES,
+    });
+
+    const focusedWin = windows.find((w) => w.focused);
+    if (focusedWin && Array.isArray(focusedWin.tabs)) {
+      lastFocusedWindowId = focusedWin.id;
+      const active = focusedWin.tabs.find((t) => t.active);
+      if (active) return active;
+    }
+
+    if (lastFocusedWindowId !== null) {
+      const lastWin = windows.find((w) => w.id === lastFocusedWindowId);
+      if (lastWin && Array.isArray(lastWin.tabs)) {
+        const active = lastWin.tabs.find((t) => t.active);
+        if (active) return active;
+      }
+    }
+  } catch {
+  }
+
   try {
     const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (!tabs || !tabs.length) return;
+    if (tabs && tabs.length) return tabs[0];
+  } catch {
+  }
 
-    const tab = tabs[0];
+  return null;
+}
+
+async function syncActiveTab(preferredWindowId = null) {
+  try {
+    const tab = await resolveActiveTab(preferredWindowId);
+    if (!tab) return;
+
     const changedTab = tab.id !== activeTabId;
     activeTabId = tab.id;
+    if (typeof tab.windowId === "number") {
+      lastFocusedWindowId = tab.windowId;
+    }
 
     const domain = extractDomain(tab.url || "");
-    const isYouTube = domain === "youtube.com" || domain.endsWith(".youtube.com");
+    const isYouTube = isYouTubeVideoDomain(domain);
 
     currentState.is_incognito = Boolean(tab.incognito);
     currentState.domain = domain;
     currentState.page_title = tab.title || "";
 
-    if (!isYouTube || changedTab) {
+    if (!isYouTube) {
       resetYouTubeFields();
+    } else if (changedTab) {
+      const cached = ytStateByTab.get(tab.id);
+      if (cached) {
+        applyYouTubeFields(cached);
+      } else {
+        resetYouTubeFields();
+      }
     }
 
     connectWS();
@@ -140,44 +217,69 @@ async function syncActiveTab() {
   }
 }
 
-chrome.tabs.onActivated.addListener(() => {
-  syncActiveTab();
+chrome.tabs.onActivated.addListener((activeInfo) => {
+  syncActiveTab(activeInfo.windowId);
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (tab.active && (changeInfo.url || changeInfo.title || changeInfo.status === "complete")) {
-    syncActiveTab();
+    if (tab.windowId === lastFocusedWindowId || tabId === activeTabId) {
+      syncActiveTab(tab.windowId);
+    } else {
+      syncActiveTab();
+    }
   }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  ytStateByTab.delete(tabId);
 });
 
 chrome.windows.onFocusChanged.addListener((windowId) => {
   if (windowId !== chrome.windows.WINDOW_ID_NONE) {
-    syncActiveTab();
+    lastFocusedWindowId = windowId;
+    syncActiveTab(windowId);
   }
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg && msg.type === "YT_STATE" && sender.tab) {
-    chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => {
-      const focusedTab = tabs && tabs[0];
-      const isFocused = !focusedTab || focusedTab.id === sender.tab.id;
+    ytStateByTab.set(sender.tab.id, msg);
 
-      if (sender.tab.active && isFocused) {
+    (async () => {
+      let isTargetTab = false;
+
+      try {
+        const senderWin = await chrome.windows.get(sender.tab.windowId);
+        if (
+          senderWin &&
+          TRACKED_WINDOW_TYPES.includes(senderWin.type) &&
+          senderWin.focused &&
+          sender.tab.active
+        ) {
+          lastFocusedWindowId = senderWin.id;
+          isTargetTab = true;
+        }
+      } catch {
+      }
+
+      if (!isTargetTab) {
+        const focusedTab = await resolveActiveTab();
+        if (!focusedTab || focusedTab.id === sender.tab.id) {
+          isTargetTab = Boolean(sender.tab.active);
+        }
+      }
+
+      if (isTargetTab) {
         activeTabId = sender.tab.id;
         currentState.is_incognito = Boolean(sender.tab.incognito);
         currentState.domain = extractDomain(sender.tab.url || "https://youtube.com");
         currentState.page_title = sender.tab.title || msg.content_title || "";
-        currentState.content_type = msg.content_type || "";
-        currentState.content_id = msg.content_id || "";
-        currentState.content_title = msg.content_title || "";
-        currentState.content_channel = msg.content_channel || "";
-        currentState.content_meta = msg.content_meta || "";
-        currentState.is_short = Boolean(msg.is_short);
-        currentState.is_playing = Boolean(msg.is_playing);
+        applyYouTubeFields(msg);
         connectWS();
         sendState();
       }
-    }).catch(() => {});
+    })().catch(() => {});
     return;
   }
 
