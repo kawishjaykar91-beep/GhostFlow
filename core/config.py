@@ -1,3 +1,4 @@
+import copy
 import os
 import json
 from pathlib import Path
@@ -16,30 +17,38 @@ DEFAULT_SETTINGS = {
     "idle_threshold_sec": 180,
     "track_ghost_cursor": True,
     "track_incognito": False,
+    "focus_guard_enabled": True,
+    "daily_recreational_budget_min": 45,
+    "distraction_streak_alert_min": 15,
     "productive_categories": [
         "Programming",
         "Education",
+        "Science",
         "Technology",
         "Research",
-        "Research",
         "Productivity",
-        "Creative Work"
-    ]
+        "Creative Work",
+    ],
 }
 
 
 def load_settings() -> dict:
     if not SETTINGS_PATH.exists():
-        save_settings(DEFAULT_SETTINGS)
-        return DEFAULT_SETTINGS.copy()
+        defaults = copy.deepcopy(DEFAULT_SETTINGS)
+        save_settings(defaults)
+        return defaults
     try:
         with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
-        merged = DEFAULT_SETTINGS.copy()
-        merged.update(data)
+        merged = copy.deepcopy(DEFAULT_SETTINGS)
+        if isinstance(data, dict):
+            merged.update(data)
+        cats = merged.get("productive_categories")
+        if isinstance(cats, list):
+            merged["productive_categories"] = list(dict.fromkeys(cats))
         return merged
     except Exception:
-        return DEFAULT_SETTINGS.copy()
+        return copy.deepcopy(DEFAULT_SETTINGS)
 
 
 def save_settings(settings: dict) -> None:

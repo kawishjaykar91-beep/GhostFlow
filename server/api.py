@@ -1,24 +1,39 @@
+import csv
+import io
 import time
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from core.config import load_settings, save_settings
+from core.classifier import CONTENT_KEYWORDS, DEFAULT_PRODUCTIVE_CATEGORIES
 from core.database import (
     get_connection,
     get_analytics_summary,
     get_range_bounds,
+    get_custom_rules,
     save_category_rule,
+    delete_category_rule,
     clear_all_data,
 )
 from core.engine import engine
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
+
+ALLOWED_RULE_TYPES = {"app", "domain", "content_id", "channel"}
+
+AVAILABLE_CATEGORIES = list(
+    dict.fromkeys(
+        DEFAULT_PRODUCTIVE_CATEGORIES
+        + list(CONTENT_KEYWORDS.keys())
+        + ["Communication", "Other"]
+    )
+)
 
 app = FastAPI(title="GhostFlow Local API")
 
@@ -44,10 +59,405 @@ class SettingsPayload(BaseModel):
     idle_threshold_sec: int | None = None
     track_ghost_cursor: bool | None = None
     track_incognito: bool | None = None
+    focus_guard_enabled: bool | None = None
+    daily_recreational_budget_min: int | None = None
+    distraction_streak_alert_min: int | None = None
     productive_categories: list[str] | None = None
 
 
-def _build_youtube_analytics(videos: list[dict]) -> dict:
+def _fmt_short_min(seconds: float) -> str:
+    mins = max(1, int(round(seconds / 60.0)))
+    if mins < 60:
+        return f"{mins}m"
+    h = mins // 60
+    m = mins % 60
+    return f"{h}h {m}m" if m else f"{h}h"
+
+
+def _fmt_hour_window(hour: int) -> str:
+    h0 = datetime(2000, 1, 1, hour % 24).strftime("%I %p").lstrip("0")
+    h1 = datetime(2000, 1, 1, (hour + 1) % 24).strftime("%I %p").lstrip("0")
+    return f"{h0} – {h1}"
+
+
+def _fmt_clock(ts: float) -> str:
+    if not ts:
+        return ""
+    return datetime.fromtimestamp(ts).strftime("%I:%M %p").lstrip("0")
+
+
+def _fmt_iso(ts: float) -> str:
+    if not ts:
+        return ""
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _resolve_range(range_type: str) -> tuple[float, float, bool]:
+    now = datetime.now()
+    if range_type == "yesterday":
+        start_ts, end_ts = get_range_bounds(1)
+        return start_ts, end_ts, False
+    if range_type == "week":
+        start_day = (now - timedelta(days=6)).replace(hour=0, minute=0, second=0, microsecond=0)
+        return start_day.timestamp(), now.timestamp() + 1.0, True
+    if range_type == "month":
+        start_day = (now - timedelta(days=29)).replace(hour=0, minute=0, second=0, microsecond=0)
+        return start_day.timestamp(), now.timestamp() + 1.0, True
+    if range_type == "all":
+        return 0.0, time.time() + 1.0, True
+    start_ts, _ = get_range_bounds(0)
+    return start_ts, time.time() + 1.0, True
+
+
+def _add_duration_by_hour(buckets: list[float], start_ts: float, end_ts: float, duration_sec: float) -> None:
+    if duration_sec <= 0:
+        return
+    if end_ts <= start_ts:
+        buckets[datetime.fromtimestamp(start_ts).hour] += duration_sec
+        return
+
+    cur = start_ts
+    remaining = duration_sec
+    for _ in range(48):
+        if remaining <= 0.01 or cur >= end_ts:
+            break
+        dt = datetime.fromtimestamp(cur)
+        next_hour_dt = dt.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        next_ts = min(end_ts, next_hour_dt.timestamp())
+        chunk = min(remaining, max(0.0, next_ts - cur))
+        if chunk <= 0:
+            buckets[dt.hour] += remaining
+            break
+        buckets[dt.hour] += chunk
+        remaining -= chunk
+        cur = next_ts
+
+
+def _compute_focus_insights(start_ts: float, end_ts: float, include_live: bool = True) -> dict:
+    conn = get_connection()
+    rows = conn.execute(
+        """
+        SELECT start_ts, end_ts, duration_sec, app_name, domain,
+               category, is_productive, is_idle
+        FROM activity_intervals
+        WHERE start_ts >= ? AND start_ts < ?
+        ORDER BY start_ts ASC
+        """,
+        (start_ts, end_ts),
+    ).fetchall()
+    conn.close()
+
+    slices: list[dict] = []
+    for r in rows:
+        slices.append({
+            "start_ts": float(r["start_ts"]),
+            "end_ts": float(r["end_ts"]),
+            "duration_sec": float(r["duration_sec"]),
+            "app_name": r["app_name"] or "",
+            "domain": (r["domain"] or "").lower(),
+            "category": r["category"] or "Other",
+            "is_productive": bool(r["is_productive"]),
+            "is_idle": bool(r["is_idle"]),
+        })
+
+    if include_live:
+        live = engine.get_current_slice_copy()
+        if live and live.get("duration_sec", 0) >= 1.0 and start_ts <= live["start_ts"] < end_ts:
+            slices.append({
+                "start_ts": float(live["start_ts"]),
+                "end_ts": float(live["end_ts"]),
+                "duration_sec": float(live["duration_sec"]),
+                "app_name": live.get("app_name", ""),
+                "domain": (live.get("domain") or "").lower(),
+                "category": live.get("category", "Other"),
+                "is_productive": bool(live.get("is_productive")),
+                "is_idle": bool(live.get("is_idle")),
+            })
+
+    hourly_prod = [0.0] * 24
+    hourly_active = [0.0] * 24
+
+    longest_sec = 0.0
+    longest_start = 0.0
+    longest_end = 0.0
+    longest_cat = ""
+    deep_work_sessions = 0
+    total_productive_sec = 0.0
+    total_active_sec = 0.0
+
+    cur_sec = 0.0
+    cur_start = 0.0
+    cur_end = 0.0
+    cur_cats: dict[str, float] = {}
+
+    def flush_streak() -> None:
+        nonlocal longest_sec, longest_start, longest_end, longest_cat, deep_work_sessions
+        nonlocal cur_sec, cur_start, cur_end, cur_cats
+        if cur_sec > 0:
+            if cur_sec >= 900.0:
+                deep_work_sessions += 1
+            if cur_sec > longest_sec:
+                longest_sec = cur_sec
+                longest_start = cur_start
+                longest_end = cur_end
+                longest_cat = max(cur_cats, key=lambda c: cur_cats[c]) if cur_cats else ""
+        cur_sec = 0.0
+        cur_start = 0.0
+        cur_end = 0.0
+        cur_cats = {}
+
+    for s in slices:
+        if not s["is_idle"]:
+            total_active_sec += s["duration_sec"]
+            _add_duration_by_hour(hourly_active, s["start_ts"], s["end_ts"], s["duration_sec"])
+            if s["is_productive"]:
+                total_productive_sec += s["duration_sec"]
+                _add_duration_by_hour(hourly_prod, s["start_ts"], s["end_ts"], s["duration_sec"])
+
+        is_dashboard = s["domain"] in ("127.0.0.1", "localhost")
+        if s["is_idle"] or not s["is_productive"]:
+            if cur_sec > 0 and is_dashboard and s["duration_sec"] < 60.0:
+                cur_end = max(cur_end, s["end_ts"])
+                continue
+            flush_streak()
+            continue
+
+        if cur_sec > 0 and (s["start_ts"] - cur_end) > 90.0:
+            flush_streak()
+
+        if cur_sec == 0.0:
+            cur_start = s["start_ts"]
+        cur_sec += s["duration_sec"]
+        cur_end = max(cur_end, s["end_ts"])
+        cat = s["category"] or "Other"
+        cur_cats[cat] = cur_cats.get(cat, 0.0) + s["duration_sec"]
+
+    current_focus_streak_sec = 0.0
+    if include_live and cur_sec > 0 and (time.time() - cur_end) <= 90.0:
+        current_focus_streak_sec = round(cur_sec, 1)
+
+    flush_streak()
+
+    peak_hour = None
+    peak_hour_sec = 0.0
+    for h, sec in enumerate(hourly_prod):
+        if sec > peak_hour_sec:
+            peak_hour_sec = sec
+            peak_hour = h
+
+    peak_hour_label = _fmt_hour_window(peak_hour) if peak_hour is not None and peak_hour_sec >= 60.0 else "Not enough data"
+    peak_hour_pct = (
+        round((peak_hour_sec / hourly_active[peak_hour]) * 100.0)
+        if peak_hour is not None and hourly_active[peak_hour] > 0
+        else 0
+    )
+
+    streak_window = ""
+    if longest_sec >= 60.0 and longest_start and longest_end:
+        streak_window = f"{_fmt_clock(longest_start)} – {_fmt_clock(longest_end)}"
+
+    prod_ratio = (total_productive_sec / total_active_sec) if total_active_sec > 0 else 0.0
+    streak_bonus = min(1.0, longest_sec / 2700.0)  # full bonus at 45m deep work streak
+    focus_score = round((prod_ratio * 75.0) + (streak_bonus * 25.0)) if total_active_sec >= 60.0 else 0
+
+    return {
+        "peak_hour": peak_hour,
+        "peak_hour_label": peak_hour_label,
+        "peak_hour_productive_sec": round(peak_hour_sec, 1),
+        "peak_hour_focus_pct": int(peak_hour_pct),
+        "longest_streak_sec": round(longest_sec, 1),
+        "longest_streak_window": streak_window,
+        "longest_streak_category": longest_cat,
+        "current_focus_streak_sec": current_focus_streak_sec,
+        "deep_work_sessions": deep_work_sessions,
+        "focus_score": int(focus_score),
+    }
+
+
+def _compute_focus_guard(settings: dict) -> dict:
+    enabled = bool(settings.get("focus_guard_enabled", True))
+    budget_min = max(5, min(720, int(settings.get("daily_recreational_budget_min", 45) or 45)))
+    streak_min = max(3, min(180, int(settings.get("distraction_streak_alert_min", 15) or 15)))
+    budget_sec = float(budget_min * 60)
+    streak_threshold_sec = float(streak_min * 60)
+
+    today_start, _ = get_range_bounds(0)
+    now = time.time()
+
+    conn = get_connection()
+    rows = conn.execute(
+        """
+        SELECT start_ts, end_ts, duration_sec, app_name, domain, content_title,
+               category, is_productive, is_idle
+        FROM activity_intervals
+        WHERE start_ts >= ? AND start_ts < ?
+        ORDER BY start_ts DESC
+        """,
+        (today_start, now + 1.0),
+    ).fetchall()
+    conn.close()
+
+    slices: list[dict] = []
+    live = engine.get_current_slice_copy()
+    if live and live.get("duration_sec", 0) >= 1.0 and today_start <= live["start_ts"] < (now + 1.0):
+        slices.append({
+            "start_ts": float(live["start_ts"]),
+            "end_ts": float(live["end_ts"]),
+            "duration_sec": float(live["duration_sec"]),
+            "app_name": live.get("app_name", ""),
+            "domain": (live.get("domain") or "").lower(),
+            "content_title": live.get("content_title", ""),
+            "category": live.get("category", "Other"),
+            "is_productive": bool(live.get("is_productive")),
+            "is_idle": bool(live.get("is_idle")),
+        })
+
+    for r in rows:
+        slices.append({
+            "start_ts": float(r["start_ts"]),
+            "end_ts": float(r["end_ts"]),
+            "duration_sec": float(r["duration_sec"]),
+            "app_name": r["app_name"] or "",
+            "domain": (r["domain"] or "").lower(),
+            "content_title": r["content_title"] or "",
+            "category": r["category"] or "Other",
+            "is_productive": bool(r["is_productive"]),
+            "is_idle": bool(r["is_idle"]),
+        })
+
+    used_sec = 0.0
+    cat_distraction: dict[str, float] = {}
+    for s in slices:
+        if not s["is_idle"] and not s["is_productive"]:
+            used_sec += s["duration_sec"]
+            cat = s["category"] or "Other"
+            cat_distraction[cat] = cat_distraction.get(cat, 0.0) + s["duration_sec"]
+
+    streak_sec = 0.0
+    started_streak = False
+    last_start_ts = now
+
+    for s in slices:
+        is_dashboard = s["domain"] in ("127.0.0.1", "localhost")
+        if not started_streak:
+            if is_dashboard and s["duration_sec"] < 120.0:
+                last_start_ts = s["start_ts"]
+                continue
+            if s["is_idle"] or s["is_productive"]:
+                break
+            started_streak = True
+            streak_sec += s["duration_sec"]
+            last_start_ts = s["start_ts"]
+        else:
+            if (last_start_ts - s["end_ts"]) > 90.0:
+                break
+            if is_dashboard and s["duration_sec"] < 60.0:
+                last_start_ts = s["start_ts"]
+                continue
+            if s["is_idle"] or s["is_productive"]:
+                break
+            streak_sec += s["duration_sec"]
+            last_start_ts = s["start_ts"]
+
+    used_sec = round(used_sec, 1)
+    streak_sec = round(streak_sec, 1)
+    remaining_sec = round(max(0.0, budget_sec - used_sec), 1)
+    over_budget_sec = round(max(0.0, used_sec - budget_sec), 1)
+    used_pct = round((used_sec / budget_sec) * 100.0, 1) if budget_sec > 0 else 0.0
+
+    budget_exceeded = used_sec >= budget_sec
+    budget_warning = (not budget_exceeded) and (used_pct >= 80.0)
+    streak_alert = streak_sec >= streak_threshold_sec
+
+    top_distraction_category = ""
+    top_distraction_sec = 0.0
+    if cat_distraction:
+        top_distraction_category = max(cat_distraction, key=lambda c: cat_distraction[c])
+        top_distraction_sec = round(cat_distraction[top_distraction_category], 1)
+
+    if not enabled:
+        status = "disabled"
+        message = "Focus Guard is turned off in Settings."
+    elif budget_exceeded:
+        status = "exceeded"
+        over_text = f" by {_fmt_short_min(over_budget_sec)}" if over_budget_sec >= 60 else ""
+        message = f"Daily leisure budget exceeded{over_text} ({_fmt_short_min(used_sec)} / {budget_min}m). Time to lock back in."
+    elif streak_alert:
+        status = "streak_alert"
+        message = f"Off-task for {_fmt_short_min(streak_sec)} straight (alert limit: {streak_min}m). Take a breath and refocus."
+    elif budget_warning:
+        status = "warning"
+        message = f"{int(round(used_pct))}% of today's leisure budget used — {_fmt_short_min(remaining_sec)} left."
+    else:
+        status = "ok"
+        message = f"On track — {_fmt_short_min(remaining_sec)} of leisure budget remaining today."
+
+    return {
+        "enabled": enabled,
+        "status": status,
+        "budget_min": budget_min,
+        "budget_sec": budget_sec,
+        "used_sec": used_sec,
+        "remaining_sec": remaining_sec,
+        "over_budget_sec": over_budget_sec,
+        "used_pct": used_pct,
+        "streak_sec": streak_sec,
+        "streak_threshold_min": streak_min,
+        "streak_threshold_sec": streak_threshold_sec,
+        "budget_exceeded": enabled and budget_exceeded,
+        "budget_warning": enabled and budget_warning,
+        "streak_alert": enabled and streak_alert,
+        "top_distraction_category": top_distraction_category,
+        "top_distraction_sec": top_distraction_sec,
+        "message": message,
+    }
+
+
+def _apply_rule_to_live_slice(
+    match_type: str,
+    pattern: str,
+    category: str,
+    productive_cats: list[str],
+) -> None:
+    pattern_clean = (pattern or "").strip().lower()
+    if match_type == "domain":
+        pattern_clean = pattern_clean.removeprefix("www.")
+        if pattern_clean in ("m.youtube.com", "youtu.be"):
+            pattern_clean = "youtube.com"
+    if not pattern_clean:
+        return
+
+    is_prod = category in productive_cats
+    with engine._lock:
+        live = engine._current_slice
+        if not live or live.get("is_idle"):
+            return
+
+        matched = False
+        if match_type == "app" and (live.get("app_name") or "").strip().lower() == pattern_clean:
+            matched = True
+        elif match_type == "domain" and (live.get("domain") or "").strip().lower() == pattern_clean:
+            matched = True
+        elif match_type == "content_id" and (live.get("content_id") or "").strip().lower() == pattern_clean:
+            matched = True
+        elif match_type == "channel" and (live.get("content_channel") or "").strip().lower() == pattern_clean:
+            matched = True
+
+        if matched:
+            live["category"] = category
+            live["is_productive"] = is_prod
+
+
+def _build_youtube_analytics(
+    videos: list[dict],
+    rules: dict | None = None,
+    productive_cats: list[str] | None = None,
+) -> dict:
+    rules = rules or {}
+    video_rules = rules.get("content_id", {})
+    channel_rules = rules.get("channel", {})
+    prod_set = set(productive_cats or DEFAULT_PRODUCTIVE_CATEGORIES)
+
     total_sec = 0.0
     productive_sec = 0.0
     recreational_sec = 0.0
@@ -64,7 +474,20 @@ def _build_youtube_analytics(videos: list[dict]) -> dict:
         is_prod = bool(v.get("is_productive"))
         is_short = v.get("content_type") == "youtube_short"
         cat = v.get("category") or "Entertainment"
-        ch = (v.get("channel") or "").strip() or "Unknown Channel"
+        raw_ch = (v.get("channel") or "").strip()
+        ch = raw_ch or "Unknown Channel"
+        ch_key = raw_ch.lower()
+        cid_key = (v.get("content_id") or "").strip().lower()
+
+        if cid_key and cid_key in video_rules:
+            v["has_rule"] = True
+            v["rule_source"] = "video"
+        elif ch_key and ch_key in channel_rules:
+            v["has_rule"] = True
+            v["rule_source"] = "channel"
+        else:
+            v["has_rule"] = False
+            v["rule_source"] = ""
 
         total_sec += sec
         if is_prod:
@@ -87,18 +510,41 @@ def _build_youtube_analytics(videos: list[dict]) -> dict:
             }
         cat_map[cat]["total_sec"] = round(cat_map[cat]["total_sec"] + sec, 1)
 
-        if ch not in channel_map:
-            channel_map[ch] = {
+        group_key = ch_key if raw_ch else "__unknown__"
+        if group_key not in channel_map:
+            channel_map[group_key] = {
                 "channel": ch,
                 "watch_sec": 0.0,
                 "video_count": 0,
-                "category": cat,
+                "cat_secs": {},
+                "can_override": bool(raw_ch),
+                "has_rule": bool(ch_key and ch_key in channel_rules),
+                "rule_category": channel_rules.get(ch_key, "") if ch_key else "",
             }
-        channel_map[ch]["watch_sec"] = round(channel_map[ch]["watch_sec"] + sec, 1)
-        channel_map[ch]["video_count"] += 1
+        entry = channel_map[group_key]
+        entry["watch_sec"] = round(entry["watch_sec"] + sec, 1)
+        entry["video_count"] += 1
+        entry["cat_secs"][cat] = entry["cat_secs"].get(cat, 0.0) + sec
 
     categories = sorted(cat_map.values(), key=lambda x: x["total_sec"], reverse=True)
-    channels = sorted(channel_map.values(), key=lambda x: x["watch_sec"], reverse=True)[:10]
+
+    channels = []
+    for entry in sorted(channel_map.values(), key=lambda x: x["watch_sec"], reverse=True)[:15]:
+        if entry["rule_category"]:
+            dom_cat = entry["rule_category"]
+        elif entry["cat_secs"]:
+            dom_cat = max(entry["cat_secs"], key=lambda c: entry["cat_secs"][c])
+        else:
+            dom_cat = "Entertainment"
+        channels.append({
+            "channel": entry["channel"],
+            "watch_sec": entry["watch_sec"],
+            "video_count": entry["video_count"],
+            "category": dom_cat,
+            "is_productive": 1 if dom_cat in prod_set else 0,
+            "can_override": entry["can_override"],
+            "has_rule": entry["has_rule"],
+        })
 
     return {
         "total_sec": round(total_sec, 1),
@@ -221,28 +667,29 @@ def _merge_live_slice(summary: dict, start_ts: float, end_ts: float) -> dict:
 
 @app.get("/api/status")
 def api_status():
-    return engine.get_live_status()
+    status = engine.get_live_status()
+    status["focus_guard"] = _compute_focus_guard(load_settings())
+    return status
 
 
 @app.get("/api/summary")
 def api_summary(range_type: str = Query("today", alias="range")):
-    now = datetime.now()
-    if range_type == "yesterday":
-        start_ts, end_ts = get_range_bounds(1)
-    elif range_type == "week":
-        start_day = (now - timedelta(days=6)).replace(hour=0, minute=0, second=0, microsecond=0)
-        start_ts, end_ts = start_day.timestamp(), now.timestamp() + 1.0
-    elif range_type == "month":
-        start_day = (now - timedelta(days=29)).replace(hour=0, minute=0, second=0, microsecond=0)
-        start_ts, end_ts = start_day.timestamp(), now.timestamp() + 1.0
-    else:
-        start_ts, _ = get_range_bounds(0)
-        end_ts = time.time() + 1.0
+    start_ts, end_ts, include_live = _resolve_range(range_type)
 
     summary = get_analytics_summary(start_ts, end_ts)
-    if range_type in ("today", "week", "month"):
+    if include_live:
         summary = _merge_live_slice(summary, start_ts, end_ts)
-    summary["youtube"] = _build_youtube_analytics(summary.get("videos", []))
+
+    settings = load_settings()
+    rules = get_custom_rules()
+    summary["youtube"] = _build_youtube_analytics(
+        summary.get("videos", []),
+        rules=rules,
+        productive_cats=settings.get("productive_categories", DEFAULT_PRODUCTIVE_CATEGORIES),
+    )
+    summary["focus_guard"] = _compute_focus_guard(settings)
+    summary["insights"] = _compute_focus_insights(start_ts, end_ts, include_live=include_live)
+    summary["available_categories"] = AVAILABLE_CATEGORIES
     return summary
 
 
@@ -275,16 +722,49 @@ def api_pause(payload: PausePayload):
     return {"paused": payload.paused}
 
 
+@app.get("/api/rules")
+def api_get_rules():
+    return {
+        "rules": get_custom_rules(),
+        "categories": AVAILABLE_CATEGORIES,
+    }
+
+
 @app.post("/api/rules")
 def api_save_rule(payload: RulePayload):
+    match_type = (payload.match_type or "").strip().lower()
+    pattern = (payload.pattern or "").strip()
+    category = (payload.category or "").strip()
+
+    if match_type not in ALLOWED_RULE_TYPES:
+        raise HTTPException(status_code=400, detail="Unsupported rule match_type")
+    if not pattern or not category:
+        raise HTTPException(status_code=400, detail="Pattern and category are required")
+    if match_type == "channel" and pattern.lower() == "unknown channel":
+        raise HTTPException(status_code=400, detail="Cannot create a rule for Unknown Channel")
+
     settings = load_settings()
-    save_category_rule(
-        payload.match_type,
-        payload.pattern,
-        payload.category,
-        settings.get("productive_categories", []),
-    )
-    return {"ok": True}
+    productive_cats = settings.get("productive_categories", DEFAULT_PRODUCTIVE_CATEGORIES)
+    updated_rows = save_category_rule(match_type, pattern, category, productive_cats)
+    _apply_rule_to_live_slice(match_type, pattern, category, productive_cats)
+
+    return {
+        "ok": True,
+        "match_type": match_type,
+        "pattern": pattern,
+        "category": category,
+        "is_productive": category in productive_cats,
+        "updated_rows": updated_rows,
+    }
+
+
+@app.delete("/api/rules")
+def api_delete_rule(
+    match_type: str = Query(""),
+    pattern: str = Query(...),
+):
+    deleted = delete_category_rule(match_type, pattern)
+    return {"ok": True, "deleted": deleted}
 
 
 @app.get("/api/settings")
@@ -296,19 +776,178 @@ def api_get_settings():
 def api_update_settings(payload: SettingsPayload):
     current = load_settings()
     updates = payload.model_dump(exclude_none=True)
+    if "idle_threshold_sec" in updates:
+        updates["idle_threshold_sec"] = max(30, min(3600, int(updates["idle_threshold_sec"])))
+    if "daily_recreational_budget_min" in updates:
+        updates["daily_recreational_budget_min"] = max(
+            5, min(720, int(updates["daily_recreational_budget_min"]))
+        )
+    if "distraction_streak_alert_min" in updates:
+        updates["distraction_streak_alert_min"] = max(
+            3, min(180, int(updates["distraction_streak_alert_min"]))
+        )
     current.update(updates)
     save_settings(current)
     return current
 
 
 @app.get("/api/export")
-def api_export():
+def api_export(
+    fmt: str = Query("json", alias="format"),
+    range_type: str = Query("all", alias="range"),
+    scope: str = Query("activity"),
+):
+    fmt_clean = (fmt or "json").strip().lower()
+    if fmt_clean not in ("json", "csv"):
+        raise HTTPException(status_code=400, detail="format must be 'json' or 'csv'")
+
+    scope_clean = (scope or "activity").strip().lower()
+    if scope_clean not in ("activity", "youtube"):
+        raise HTTPException(status_code=400, detail="scope must be 'activity' or 'youtube'")
+
+    range_clean = (range_type or "all").strip().lower()
+    if range_clean not in ("today", "yesterday", "week", "month", "all"):
+        range_clean = "all"
+
+    start_ts, end_ts, include_live = _resolve_range(range_clean)
+    date_tag = datetime.now().strftime("%Y-%m-%d")
+    filename = f"ghostflow_{scope_clean}_{range_clean}_{date_tag}.{fmt_clean}"
+
+    if scope_clean == "youtube":
+        summary = get_analytics_summary(start_ts, end_ts)
+        if include_live:
+            summary = _merge_live_slice(summary, start_ts, end_ts)
+        settings = load_settings()
+        rules = get_custom_rules()
+        yt = _build_youtube_analytics(
+            summary.get("videos", []),
+            rules=rules,
+            productive_cats=settings.get("productive_categories", DEFAULT_PRODUCTIVE_CATEGORIES),
+        )
+        videos = summary.get("videos", [])
+
+        if fmt_clean == "csv":
+            buf = io.StringIO()
+            fieldnames = [
+                "content_id",
+                "title",
+                "channel",
+                "content_type",
+                "category",
+                "is_productive",
+                "watch_sec",
+                "watch_min",
+                "last_watched",
+            ]
+            writer = csv.DictWriter(buf, fieldnames=fieldnames)
+            writer.writeheader()
+            for v in videos:
+                watch_sec = float(v.get("watch_sec") or 0.0)
+                writer.writerow({
+                    "content_id": v.get("content_id", ""),
+                    "title": v.get("title", ""),
+                    "channel": v.get("channel", "") or "Unknown Channel",
+                    "content_type": v.get("content_type", "youtube_video"),
+                    "category": v.get("category", "Entertainment"),
+                    "is_productive": "Yes" if v.get("is_productive") else "No",
+                    "watch_sec": round(watch_sec, 1),
+                    "watch_min": round(watch_sec / 60.0, 2),
+                    "last_watched": _fmt_iso(float(v.get("last_watched") or 0.0)),
+                })
+            return Response(
+                content="\ufeff" + buf.getvalue(),
+                media_type="text/csv; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+
+        return JSONResponse(
+            content={
+                "exported_at": datetime.now().isoformat(),
+                "range": range_clean,
+                "scope": "youtube",
+                "summary": yt,
+                "videos": videos,
+            },
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
     conn = get_connection()
-    rows = conn.execute("SELECT * FROM activity_intervals ORDER BY start_ts DESC").fetchall()
+    if range_clean == "all":
+        rows = conn.execute("SELECT * FROM activity_intervals ORDER BY start_ts DESC").fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM activity_intervals WHERE start_ts >= ? AND start_ts < ? ORDER BY start_ts DESC",
+            (start_ts, end_ts),
+        ).fetchall()
     conn.close()
+
+    intervals = [dict(r) for r in rows]
+    if include_live:
+        live = engine.get_current_slice_copy()
+        if live and live.get("duration_sec", 0) >= 1.0 and start_ts <= live["start_ts"] < end_ts:
+            intervals.insert(0, {
+                "id": -1,
+                **live,
+                "is_productive": 1 if live.get("is_productive") else 0,
+                "is_idle": 1 if live.get("is_idle") else 0,
+            })
+
+    if fmt_clean == "csv":
+        buf = io.StringIO()
+        fieldnames = [
+            "start_time",
+            "end_time",
+            "duration_sec",
+            "duration_min",
+            "app_name",
+            "domain",
+            "category",
+            "is_productive",
+            "is_idle",
+            "content_type",
+            "content_title",
+            "content_channel",
+            "window_title",
+            "mouse_clicks",
+            "keypresses",
+        ]
+        writer = csv.DictWriter(buf, fieldnames=fieldnames)
+        writer.writeheader()
+        for it in intervals:
+            dur = float(it.get("duration_sec") or 0.0)
+            writer.writerow({
+                "start_time": _fmt_iso(float(it.get("start_ts") or 0.0)),
+                "end_time": _fmt_iso(float(it.get("end_ts") or 0.0)),
+                "duration_sec": round(dur, 1),
+                "duration_min": round(dur / 60.0, 2),
+                "app_name": it.get("app_name", ""),
+                "domain": it.get("domain", ""),
+                "category": it.get("category", "Other"),
+                "is_productive": "Yes" if it.get("is_productive") else "No",
+                "is_idle": "Yes" if it.get("is_idle") else "No",
+                "content_type": it.get("content_type", ""),
+                "content_title": it.get("content_title", ""),
+                "content_channel": it.get("content_channel", ""),
+                "window_title": it.get("window_title", ""),
+                "mouse_clicks": int(it.get("mouse_clicks") or 0),
+                "keypresses": int(it.get("keypresses") or 0),
+            })
+        return Response(
+            content="\ufeff" + buf.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    insights = _compute_focus_insights(start_ts, end_ts, include_live=include_live)
     return JSONResponse(
-        content={"exported_at": datetime.now().isoformat(), "intervals": [dict(r) for r in rows]},
-        headers={"Content-Disposition": "attachment; filename=ghostflow_export.json"},
+        content={
+            "exported_at": datetime.now().isoformat(),
+            "range": range_clean,
+            "scope": "activity",
+            "insights": insights,
+            "intervals": intervals,
+        },
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

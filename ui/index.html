@@ -90,10 +90,47 @@
             <button data-range="week" class="range-btn px-3 py-1 rounded-md text-xs font-medium transition">7 Days</button>
             <button data-range="month" class="range-btn px-3 py-1 rounded-md text-xs font-medium transition">30 Days</button>
           </div>
+
+          <div class="inline-flex items-center rounded-lg bg-zinc-900 p-1 border border-zinc-800">
+            <button
+              type="button"
+              data-export-scope="activity"
+              data-export-format="csv"
+              title="Export selected range activity as CSV"
+              class="export-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-zinc-300 hover:text-white hover:bg-zinc-800 transition"
+            >
+              <i data-lucide="download" class="w-3.5 h-3.5 text-indigo-400"></i>
+              <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              data-export-scope="activity"
+              data-export-format="json"
+              title="Export selected range activity as JSON"
+              class="export-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-zinc-300 hover:text-white hover:bg-zinc-800 transition"
+            >
+              <span>JSON</span>
+            </button>
+          </div>
         </div>
       </header>
 
       <div class="flex-1 overflow-y-auto p-6 space-y-6">
+
+        <div id="focus-alert-banner" class="hidden rounded-2xl border px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 transition">
+          <div class="flex items-center gap-3 min-w-0">
+            <div id="focus-alert-icon" class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0">
+              <i data-lucide="shield-alert" class="w-4 h-4"></i>
+            </div>
+            <div class="min-w-0">
+              <p id="focus-alert-title" class="text-xs font-semibold uppercase tracking-wider">Focus Guard Alert</p>
+              <p id="focus-alert-text" class="text-sm text-zinc-200 truncate"></p>
+            </div>
+          </div>
+          <button id="btn-dismiss-alert" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 transition shrink-0">
+            Snooze 10m
+          </button>
+        </div>
 
         <section id="view-dashboard" class="view-section space-y-6">
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -134,6 +171,64 @@
             </div>
           </div>
 
+          <div id="focus-guard-card" class="glass-card p-5 rounded-2xl space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <i data-lucide="shield-check" class="w-4 h-4 text-indigo-400"></i>
+                <h2 class="text-sm font-semibold text-zinc-200">Daily Focus Budget</h2>
+                <span id="fg-status-pill" class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">On Track</span>
+              </div>
+              <div class="flex items-center gap-3 text-xs">
+                <span id="fg-usage-label" class="text-zinc-300 font-medium tabular-nums">0m / 45m used</span>
+                <button id="btn-fg-settings" type="button" class="text-indigo-400 hover:text-indigo-300 font-medium transition">Adjust</button>
+              </div>
+            </div>
+
+            <div class="h-2.5 w-full bg-zinc-900 rounded-full overflow-hidden border border-zinc-800/80">
+              <div id="fg-progress-bar" class="h-full rounded-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+              <span id="fg-message">Loading daily focus budget...</span>
+              <div class="flex flex-wrap items-center gap-4">
+                <span id="fg-streak-text" class="tabular-nums">Off-task streak: 0m / 15m</span>
+                <span id="fg-top-distraction" class="text-zinc-500">Top leisure: None yet</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="glass-card p-5 rounded-2xl">
+              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
+                <span>Peak Focus Hour</span>
+                <i data-lucide="sparkles" class="w-4 h-4 text-violet-400"></i>
+              </div>
+              <div id="insight-peak-hour" class="text-xl font-semibold tracking-tight text-zinc-100">Not enough data</div>
+              <p id="insight-peak-meta" class="text-xs text-zinc-500 mt-1">Need at least 1m of focused work</p>
+            </div>
+
+            <div class="glass-card p-5 rounded-2xl">
+              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
+                <span>Longest Deep Work Streak</span>
+                <i data-lucide="flame" class="w-4 h-4 text-emerald-400"></i>
+              </div>
+              <div id="insight-longest-streak" class="text-xl font-semibold tracking-tight text-emerald-400">0m</div>
+              <p id="insight-streak-meta" class="text-xs text-zinc-500 mt-1">No focus streak recorded yet</p>
+            </div>
+
+            <div class="glass-card p-5 rounded-2xl">
+              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
+                <span>Focus Score & Sessions</span>
+                <i data-lucide="award" class="w-4 h-4 text-sky-400"></i>
+              </div>
+              <div class="flex items-baseline gap-2">
+                <span id="insight-focus-score" class="text-xl font-semibold tracking-tight text-sky-400">0 / 100</span>
+                <span id="insight-live-streak" class="text-xs text-emerald-400 hidden"></span>
+              </div>
+              <p id="insight-sessions-meta" class="text-xs text-zinc-500 mt-1">0 deep work sessions (15m+)</p>
+            </div>
+          </div>
+
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <div class="glass-card p-5 rounded-2xl lg:col-span-1 flex flex-col">
               <h2 class="text-sm font-semibold text-zinc-200 mb-4">Category Breakdown</h2>
@@ -161,8 +256,27 @@
               <h2 class="text-lg font-semibold">YouTube Content Intelligence</h2>
               <p class="text-xs text-zinc-400">Tracks actual foreground playback across browsers and classifies learning, exploration, tech, and entertainment.</p>
             </div>
-            <div id="yt-total-watch" class="text-sm font-medium text-indigo-300 bg-indigo-500/10 border border-indigo-500/30 px-3 py-1.5 rounded-lg">
-              0m watched
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-export-scope="youtube"
+                data-export-format="csv"
+                class="export-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 transition"
+              >
+                <i data-lucide="download" class="w-3.5 h-3.5 text-indigo-400"></i>
+                <span>Export CSV</span>
+              </button>
+              <button
+                type="button"
+                data-export-scope="youtube"
+                data-export-format="json"
+                class="export-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 transition"
+              >
+                <span>Export JSON</span>
+              </button>
+              <div id="yt-total-watch" class="text-sm font-medium text-indigo-300 bg-indigo-500/10 border border-indigo-500/30 px-3 py-1.5 rounded-lg">
+                0m watched
+              </div>
             </div>
           </div>
 
@@ -313,6 +427,36 @@
               <input id="set-incognito" type="checkbox" class="w-4 h-4 accent-indigo-500" />
             </div>
 
+            <div class="pt-4 border-t border-zinc-800/80 space-y-4">
+              <div>
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-indigo-400">Focus Budget & Distraction Guard</h3>
+              </div>
+
+              <div class="flex items-center justify-between gap-4">
+                <div>
+                  <p class="text-sm font-medium">Enable Focus Guard Alerts</p>
+                  <p class="text-xs text-zinc-500">Show budget progress and gentle alerts when you drift off-task.</p>
+                </div>
+                <input id="set-guard-enabled" type="checkbox" class="w-4 h-4 accent-indigo-500" />
+              </div>
+
+              <div class="flex items-center justify-between gap-4">
+                <div>
+                  <p class="text-sm font-medium">Daily Leisure Budget (minutes)</p>
+                  <p class="text-xs text-zinc-500">Target limit for recreational & entertainment time per day.</p>
+                </div>
+                <input id="set-budget-min" type="number" min="5" max="720" class="w-28 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-sm text-right" />
+              </div>
+
+              <div class="flex items-center justify-between gap-4">
+                <div>
+                  <p class="text-sm font-medium">Off-Task Streak Alert (minutes)</p>
+                  <p class="text-xs text-zinc-500">Alert after staying continuously in recreational apps or videos.</p>
+                </div>
+                <input id="set-streak-min" type="number" min="3" max="180" class="w-28 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-sm text-right" />
+              </div>
+            </div>
+
             <div class="pt-4 border-t border-zinc-800/80 flex items-center justify-between">
               <button id="btn-save-settings" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition">
                 Save Settings
@@ -322,11 +466,23 @@
           </div>
 
           <div class="glass-card p-6 rounded-2xl space-y-4">
-            <h3 class="text-sm font-semibold">Data Management</h3>
-            <div class="flex flex-wrap gap-3">
-              <a href="/api/export" class="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 transition">
-                Export JSON Backup
+            <h3 class="text-sm font-semibold">Data Management & Backups</h3>
+            <p class="text-xs text-zinc-500">Download full all-time exports or wipe local activity history.</p>
+            <div class="flex flex-wrap gap-2.5">
+              <a href="/api/export?format=csv&range=all&scope=activity" class="px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 transition">
+                Activity CSV (All Time)
               </a>
+              <a href="/api/export?format=json&range=all&scope=activity" class="px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 transition">
+                Activity JSON (All Time)
+              </a>
+              <a href="/api/export?format=csv&range=all&scope=youtube" class="px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 transition">
+                YouTube CSV (All Time)
+              </a>
+              <a href="/api/export?format=json&range=all&scope=youtube" class="px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 transition">
+                YouTube JSON (All Time)
+              </a>
+            </div>
+            <div class="pt-2">
               <button id="btn-clear-data" class="px-4 py-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-xs font-medium text-red-400 transition">
                 Clear All Activity Data
               </button>

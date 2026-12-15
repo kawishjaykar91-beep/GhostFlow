@@ -1,4 +1,4 @@
-const CATEGORIES = [
+let CATEGORIES = [
   "Programming",
   "Education",
   "Science",
@@ -33,6 +33,14 @@ const CATEGORY_COLORS = {
   Idle: "#3f3f46",
 };
 
+const RANGE_LABELS = {
+  today: "Today",
+  yesterday: "Yesterday",
+  week: "7 Days",
+  month: "30 Days",
+  all: "All Time",
+};
+
 let currentRange = "today";
 let currentView = "dashboard";
 let isPaused = false;
@@ -43,6 +51,9 @@ let latestYoutube = null;
 let categoryChart = null;
 let ytCategoryChart = null;
 let trendsChart = null;
+let toastTimer = null;
+let alertSnoozedUntil = 0;
+let snoozedStatus = "";
 
 function esc(str) {
   return String(str ?? "")
@@ -78,7 +89,63 @@ function catColor(cat) {
   return CATEGORY_COLORS[cat] || "#71717a";
 }
 
-function buildCategorySelect(matchType, pattern, selectedCat) {
+function showToast(message, isError = false) {
+  let el = document.getElementById("ghostflow-toast");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "ghostflow-toast";
+    el.className =
+      "fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl text-xs font-medium shadow-xl border backdrop-blur-md transition-opacity duration-200 pointer-events-none";
+    document.body.appendChild(el);
+  }
+
+  el.textContent = message;
+  el.style.opacity = "1";
+  if (isError) {
+    el.style.background = "rgba(127, 29, 29, 0.9)";
+    el.style.borderColor = "rgba(248, 113, 113, 0.45)";
+    el.style.color = "#fecaca";
+  } else {
+    el.style.background = "rgba(24, 24, 27, 0.92)";
+    el.style.borderColor = "rgba(99, 102, 241, 0.45)";
+    el.style.color = "#e4e4e7";
+  }
+
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.style.opacity = "0";
+  }, 2600);
+}
+
+function switchView(viewName) {
+  currentView = viewName;
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === viewName);
+  });
+
+  document.querySelectorAll(".view-section").forEach((sec) => sec.classList.add("hidden"));
+  const target = document.getElementById(`view-${viewName}`);
+  if (target) target.classList.remove("hidden");
+
+  if (viewName === "youtube") {
+    renderYouTubeSection(latestYoutube, latestVideos);
+    if (ytCategoryChart) ytCategoryChart.resize();
+  }
+  if (viewName === "analytics") fetchTrends();
+  if (viewName === "settings") loadSettingsUI();
+}
+
+function syncAvailableCategories(serverCategories) {
+  if (!Array.isArray(serverCategories) || !serverCategories.length) return;
+  const merged = Array.from(new Set([...CATEGORIES, ...serverCategories.filter(Boolean)]));
+  if (merged.length !== CATEGORIES.length) {
+    CATEGORIES = merged;
+    populateYouTubeFilter();
+  }
+}
+
+function buildCategorySelect(matchType, pattern, selectedCat, opts = {}) {
+  const { hasRule = false, ruleSource = "", compact = false } = opts;
   const list = CATEGORIES.includes(selectedCat)
     ? CATEGORIES
     : [...CATEGORIES, selectedCat];
@@ -89,25 +156,276 @@ function buildCategorySelect(matchType, pattern, selectedCat) {
         `<option value="${esc(c)}" ${c === selectedCat ? "selected" : ""}>${esc(c)}</option>`
     )
     .join("");
+
+  const isDirectRule =
+    hasRule && (ruleSource === "" || ruleSource === "video" || matchType === "channel");
+  const borderCls = isDirectRule
+    ? "border-indigo-500/60 bg-indigo-500/10"
+    : "border-zinc-800 bg-zinc-900";
+  const sizeCls = compact ? "px-1.5 py-0.5 text-[11px]" : "px-2 py-1 text-xs";
+
+  const resetBtn = isDirectRule
+    ? `<button
+        type="button"
+        data-match-type="${esc(matchType)}"
+        data-pattern="${esc(pattern)}"
+        title="Remove custom ${esc(matchType)} rule"
+        class="rule-reset inline-flex items-center justify-center w-5 h-5 rounded-md bg-zinc-900 hover:bg-red-500/20 border border-zinc-800 hover:border-red-500/40 text-zinc-400 hover:text-red-300 text-xs leading-none transition"
+      >&times;</button>`
+    : "";
+
+  const inheritedTag =
+    ruleSource === "channel"
+      ? `<span title="Inherited from channel rule" class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 whitespace-nowrap">Channel</span>`
+      : "";
+
   return `
-    <select
-      data-match-type="${esc(matchType)}"
-      data-pattern="${esc(pattern)}"
-      class="cat-override bg-zinc-900 border border-zinc-800 rounded-md px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500 cursor-pointer"
-    >
-      ${options}
-    </select>
+    <div class="inline-flex items-center gap-1.5">
+      <select
+        data-match-type="${esc(matchType)}"
+        data-pattern="${esc(pattern)}"
+        class="cat-override ${borderCls} ${sizeCls} border rounded-md text-zinc-200 focus:outline-none focus:border-indigo-500 cursor-pointer"
+      >
+        ${options}
+      </select>
+      ${resetBtn}
+      ${inheritedTag}
+    </div>
   `;
 }
 
 function populateYouTubeFilter() {
   const filterEl = document.getElementById("yt-cat-filter");
   if (!filterEl) return;
+  const prev = filterEl.value || "all";
   const opts = [
     `<option value="all">All Categories</option>`,
     ...CATEGORIES.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`),
   ];
   filterEl.innerHTML = opts.join("");
+  if (prev === "all" || CATEGORIES.includes(prev)) {
+    filterEl.value = prev;
+  }
+}
+
+function triggerExport(scope, fmt, rangeOverride = null) {
+  const rangeVal = rangeOverride || currentRange || "today";
+  const params = new URLSearchParams({
+    format: fmt,
+    range: rangeVal,
+    scope,
+  });
+  const url = `/api/export?${params.toString()}`;
+  const link = document.createElement("a");
+  link.href = url;
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+
+  const rangeLabel = RANGE_LABELS[rangeVal] || rangeVal;
+  const scopeLabel = scope === "youtube" ? "YouTube Intel" : "Activity";
+  showToast(`Downloading ${rangeLabel} ${scopeLabel} (${fmt.toUpperCase()})...`);
+}
+
+function renderFocusInsights(ins) {
+  const peakEl = document.getElementById("insight-peak-hour");
+  const peakMetaEl = document.getElementById("insight-peak-meta");
+  const streakEl = document.getElementById("insight-longest-streak");
+  const streakMetaEl = document.getElementById("insight-streak-meta");
+  const scoreEl = document.getElementById("insight-focus-score");
+  const liveStreakEl = document.getElementById("insight-live-streak");
+  const sessionsMetaEl = document.getElementById("insight-sessions-meta");
+
+  if (!peakEl || !streakEl || !scoreEl) return;
+
+  const data = ins || {};
+  const peakSec = Number(data.peak_hour_productive_sec || 0);
+  const longestSec = Number(data.longest_streak_sec || 0);
+  const liveStreakSec = Number(data.current_focus_streak_sec || 0);
+  const sessions = Number(data.deep_work_sessions || 0);
+  const score = Number(data.focus_score || 0);
+
+  if (peakSec >= 60 && data.peak_hour_label) {
+    peakEl.textContent = data.peak_hour_label;
+    peakMetaEl.textContent = `${fmtDuration(peakSec)} focused • ${data.peak_hour_focus_pct || 0}% focus rate`;
+  } else {
+    peakEl.textContent = "Not enough data";
+    peakMetaEl.textContent = "Need at least 1m of focused work";
+  }
+
+  if (longestSec >= 60) {
+    streakEl.textContent = fmtDuration(longestSec);
+    const parts = [];
+    if (data.longest_streak_window) parts.push(data.longest_streak_window);
+    if (data.longest_streak_category) parts.push(data.longest_streak_category);
+    streakMetaEl.textContent = parts.length ? parts.join(" • ") : "Uninterrupted productive stretch";
+  } else {
+    streakEl.textContent = longestSec > 0 ? fmtDuration(longestSec) : "0m";
+    streakMetaEl.textContent = "No focus streak recorded yet";
+  }
+
+  scoreEl.textContent = `${score} / 100`;
+  scoreEl.className = "text-xl font-semibold tracking-tight ";
+  if (score >= 75) {
+    scoreEl.className += "text-emerald-400";
+  } else if (score >= 45) {
+    scoreEl.className += "text-sky-400";
+  } else {
+    scoreEl.className += "text-amber-400";
+  }
+
+  if (liveStreakEl) {
+    if (liveStreakSec >= 60) {
+      liveStreakEl.textContent = `• Live: ${fmtDuration(liveStreakSec)}`;
+      liveStreakEl.classList.remove("hidden");
+    } else {
+      liveStreakEl.classList.add("hidden");
+    }
+  }
+
+  const sessWord = sessions === 1 ? "session" : "sessions";
+  sessionsMetaEl.textContent = `${sessions} deep work ${sessWord} (15m+)`;
+}
+
+function renderFocusGuard(fg) {
+  if (!fg) return;
+
+  const pillEl = document.getElementById("fg-status-pill");
+  const usageEl = document.getElementById("fg-usage-label");
+  const barEl = document.getElementById("fg-progress-bar");
+  const msgEl = document.getElementById("fg-message");
+  const streakEl = document.getElementById("fg-streak-text");
+  const topEl = document.getElementById("fg-top-distraction");
+  const cardEl = document.getElementById("focus-guard-card");
+
+  const status = fg.status || "ok";
+  const pct = Math.max(0, Math.min(100, Number(fg.used_pct || 0)));
+
+  if (usageEl) {
+    usageEl.textContent = `${fmtDuration(fg.used_sec)} / ${fg.budget_min}m used`;
+  }
+  if (barEl) {
+    barEl.style.width = `${pct}%`;
+    barEl.className = "h-full rounded-full transition-all duration-300 ";
+    if (!fg.enabled) {
+      barEl.className += "bg-zinc-600";
+    } else if (status === "exceeded") {
+      barEl.className += "bg-rose-500";
+    } else if (status === "streak_alert" || status === "warning") {
+      barEl.className += "bg-amber-400";
+    } else {
+      barEl.className += "bg-emerald-500";
+    }
+  }
+
+  if (pillEl) {
+    const styles = {
+      disabled: {
+        label: "Disabled",
+        cls: "bg-zinc-800 text-zinc-400 border-zinc-700",
+      },
+      exceeded: {
+        label: "Over Budget",
+        cls: "bg-rose-500/15 text-rose-400 border-rose-500/35",
+      },
+      streak_alert: {
+        label: "Off-Task Streak",
+        cls: "bg-amber-500/15 text-amber-300 border-amber-500/35",
+      },
+      warning: {
+        label: "Near Limit",
+        cls: "bg-amber-500/15 text-amber-300 border-amber-500/35",
+      },
+      ok: {
+        label: "On Track",
+        cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+      },
+    };
+    const st = styles[status] || styles.ok;
+    pillEl.textContent = st.label;
+    pillEl.className = `px-2 py-0.5 rounded-full text-[11px] font-medium border ${st.cls}`;
+  }
+
+  if (cardEl) {
+    cardEl.style.borderColor =
+      fg.enabled && status === "exceeded"
+        ? "rgba(244, 63, 94, 0.45)"
+        : fg.enabled && (status === "streak_alert" || status === "warning")
+        ? "rgba(245, 158, 11, 0.4)"
+        : "";
+  }
+
+  if (msgEl) {
+    msgEl.textContent = fg.message || "";
+  }
+  if (streakEl) {
+    const streakText = fg.streak_sec > 0 ? fmtDuration(fg.streak_sec) : "0m";
+    streakEl.textContent = `Off-task streak: ${streakText} / ${fg.streak_threshold_min}m`;
+    streakEl.className = fg.streak_alert
+      ? "tabular-nums text-amber-300 font-medium"
+      : "tabular-nums";
+  }
+  if (topEl) {
+    topEl.textContent = fg.top_distraction_category
+      ? `Top leisure: ${fg.top_distraction_category} (${fmtDuration(fg.top_distraction_sec)})`
+      : "Top leisure: None yet";
+  }
+
+  const bannerEl = document.getElementById("focus-alert-banner");
+  const bannerIcon = document.getElementById("focus-alert-icon");
+  const bannerTitle = document.getElementById("focus-alert-title");
+  const bannerText = document.getElementById("focus-alert-text");
+  if (!bannerEl) return;
+
+  const isAlertState =
+    Boolean(fg.enabled) &&
+    (status === "exceeded" || status === "streak_alert" || status === "warning");
+
+  if (!isAlertState) {
+    bannerEl.classList.add("hidden");
+    snoozedStatus = "";
+    return;
+  }
+
+  const severity = { warning: 1, streak_alert: 2, exceeded: 3 };
+  if (snoozedStatus && (severity[status] || 0) > (severity[snoozedStatus] || 0)) {
+    alertSnoozedUntil = 0;
+    snoozedStatus = "";
+  }
+
+  if (Date.now() < alertSnoozedUntil) {
+    bannerEl.classList.add("hidden");
+    return;
+  }
+
+  bannerEl.dataset.status = status;
+  bannerEl.classList.remove("hidden");
+
+  if (status === "exceeded") {
+    bannerEl.className =
+      "rounded-2xl border px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 transition bg-rose-500/10 border-rose-500/35";
+    bannerIcon.className =
+      "w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-rose-500/20 text-rose-400";
+    bannerTitle.className = "text-xs font-semibold uppercase tracking-wider text-rose-400";
+    bannerTitle.textContent = "Daily Leisure Budget Exceeded";
+  } else if (status === "streak_alert") {
+    bannerEl.className =
+      "rounded-2xl border px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 transition bg-amber-500/10 border-amber-500/35";
+    bannerIcon.className =
+      "w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-amber-500/20 text-amber-300";
+    bannerTitle.className = "text-xs font-semibold uppercase tracking-wider text-amber-300";
+    bannerTitle.textContent = "Distraction Streak Alert";
+  } else {
+    bannerEl.className =
+      "rounded-2xl border px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 transition bg-amber-500/10 border-amber-500/30";
+    bannerIcon.className =
+      "w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-amber-500/15 text-amber-300";
+    bannerTitle.className = "text-xs font-semibold uppercase tracking-wider text-amber-300";
+    bannerTitle.textContent = "Approaching Daily Leisure Limit";
+  }
+
+  bannerText.textContent = fg.message || "";
 }
 
 async function fetchStatus() {
@@ -175,6 +493,10 @@ async function fetchStatus() {
     } else {
       badge.textContent = "Waiting";
       text.textContent = "Detecting foreground activity...";
+    }
+
+    if (data.focus_guard) {
+      renderFocusGuard(data.focus_guard);
     }
   } catch (err) {
     console.error(err);
@@ -380,7 +702,7 @@ function renderYouTubeChart(categories) {
 
 function renderYouTubeChannels(channels) {
   const el = document.getElementById("list-yt-channels");
-  if (!el) return;
+  if (!el || el.contains(document.activeElement)) return;
 
   if (!channels || !channels.length) {
     el.innerHTML = `<p class="text-xs text-zinc-500 py-8 text-center">Play a YouTube video to see top channels.</p>`;
@@ -389,11 +711,19 @@ function renderYouTubeChannels(channels) {
 
   const maxSec = Math.max(...channels.map((c) => c.watch_sec), 1);
   el.innerHTML = channels
-    .slice(0, 7)
+    .slice(0, 8)
     .map((ch) => {
       const pct = Math.max(4, Math.round((ch.watch_sec / maxSec) * 100));
       const color = catColor(ch.category);
       const vidWord = ch.video_count === 1 ? "video" : "videos";
+      const canOverride = ch.can_override !== false && ch.channel && ch.channel !== "Unknown Channel";
+      const overrideControl = canOverride
+        ? buildCategorySelect("channel", ch.channel, ch.category, {
+            hasRule: Boolean(ch.has_rule),
+            compact: true,
+          })
+        : `<span class="text-[11px] text-zinc-500 px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">${esc(ch.category)}</span>`;
+
       return `
         <div class="space-y-1.5">
           <div class="flex items-center justify-between text-xs gap-2">
@@ -401,7 +731,10 @@ function renderYouTubeChannels(channels) {
               <span class="text-zinc-200 font-medium truncate">${esc(ch.channel)}</span>
               <span class="text-[11px] text-zinc-500 shrink-0">${ch.video_count} ${vidWord}</span>
             </div>
-            <span class="text-zinc-400 shrink-0">${fmtDuration(ch.watch_sec)}</span>
+            <div class="flex items-center gap-2 shrink-0">
+              ${overrideControl}
+              <span class="text-zinc-400 w-12 text-right tabular-nums">${fmtDuration(ch.watch_sec)}</span>
+            </div>
           </div>
           <div class="h-1.5 w-full bg-zinc-900 rounded-full overflow-hidden">
             <div class="h-full rounded-full transition-all duration-300" style="width:${pct}%; background:${color}"></div>
@@ -457,7 +790,12 @@ function renderYouTubeTable(videos) {
             </div>
           </td>
           <td class="px-5 py-3.5 text-zinc-400 text-xs">${esc(v.channel || "Unknown")}</td>
-          <td class="px-5 py-3.5">${buildCategorySelect("content_id", v.content_id, v.category)}</td>
+          <td class="px-5 py-3.5">
+            ${buildCategorySelect("content_id", v.content_id, v.category, {
+              hasRule: Boolean(v.has_rule),
+              ruleSource: v.rule_source || "",
+            })}
+          </td>
           <td class="px-5 py-3.5 text-right font-medium text-zinc-200 whitespace-nowrap">${fmtDuration(v.watch_sec)}</td>
         </tr>
       `;
@@ -575,11 +913,17 @@ async function fetchSummary() {
   try {
     const res = await fetch(`/api/summary?range=${encodeURIComponent(currentRange)}`);
     const data = await res.json();
+    syncAvailableCategories(data.available_categories);
+
     latestTimeline = data.timeline || [];
     latestVideos = data.videos || [];
     latestYoutube = data.youtube || null;
 
     renderKPIs(data.totals || {});
+    if (data.focus_guard) {
+      renderFocusGuard(data.focus_guard);
+    }
+    renderFocusInsights(data.insights || {});
     renderCategoryChart(data.categories || []);
     renderBarList("list-apps", data.apps || [], "app_name", "No app usage yet.");
     renderBarList("list-websites", data.websites || [], "domain", "Connect extension to track websites.");
@@ -661,6 +1005,13 @@ async function loadSettingsUI() {
     document.getElementById("set-idle").value = s.idle_threshold_sec ?? 180;
     document.getElementById("set-cursor").checked = Boolean(s.track_ghost_cursor);
     document.getElementById("set-incognito").checked = Boolean(s.track_incognito);
+
+    const guardToggle = document.getElementById("set-guard-enabled");
+    const budgetInput = document.getElementById("set-budget-min");
+    const streakInput = document.getElementById("set-streak-min");
+    if (guardToggle) guardToggle.checked = s.focus_guard_enabled !== false;
+    if (budgetInput) budgetInput.value = s.daily_recreational_budget_min ?? 45;
+    if (streakInput) streakInput.value = s.distraction_streak_alert_min ?? 15;
   } catch (err) {
     console.error(err);
   }
@@ -669,19 +1020,30 @@ async function loadSettingsUI() {
 function setupEvents() {
   document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      currentView = btn.dataset.view;
-      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
+      switchView(btn.dataset.view);
+    });
+  });
 
-      document.querySelectorAll(".view-section").forEach((sec) => sec.classList.add("hidden"));
-      document.getElementById(`view-${currentView}`).classList.remove("hidden");
+  document.getElementById("btn-fg-settings")?.addEventListener("click", () => {
+    switchView("settings");
+    setTimeout(() => {
+      document.getElementById("set-budget-min")?.focus();
+    }, 50);
+  });
 
-      if (currentView === "youtube") {
-        renderYouTubeSection(latestYoutube, latestVideos);
-        if (ytCategoryChart) ytCategoryChart.resize();
-      }
-      if (currentView === "analytics") fetchTrends();
-      if (currentView === "settings") loadSettingsUI();
+  document.getElementById("btn-dismiss-alert")?.addEventListener("click", () => {
+    const bannerEl = document.getElementById("focus-alert-banner");
+    snoozedStatus = bannerEl?.dataset.status || "";
+    alertSnoozedUntil = Date.now() + 10 * 60 * 1000;
+    bannerEl?.classList.add("hidden");
+    showToast("Focus Guard alert snoozed for 10 minutes");
+  });
+
+  document.querySelectorAll(".export-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const scope = btn.dataset.exportScope || "activity";
+      const fmt = btn.dataset.exportFormat || "csv";
+      triggerExport(scope, fmt);
     });
   });
 
@@ -717,16 +1079,61 @@ function setupEvents() {
 
   document.addEventListener("change", async (e) => {
     if (!e.target.classList.contains("cat-override")) return;
-    const matchType = e.target.dataset.matchType;
-    const pattern = e.target.dataset.pattern;
-    const category = e.target.value;
+    const select = e.target;
+    const matchType = select.dataset.matchType;
+    const pattern = select.dataset.pattern;
+    const category = select.value;
 
-    await fetch("/api/rules", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ match_type: matchType, pattern, category }),
-    });
-    fetchSummary();
+    select.disabled = true;
+    try {
+      const res = await fetch("/api/rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ match_type: matchType, pattern, category }),
+      });
+      if (!res.ok) throw new Error("Failed to save rule");
+      const data = await res.json();
+      const targetLabel =
+        matchType === "channel"
+          ? `channel "${pattern}"`
+          : matchType === "content_id"
+          ? "video"
+          : `${matchType} "${pattern}"`;
+      const countNote =
+        data.updated_rows > 0 ? ` (${data.updated_rows} updated)` : "";
+      showToast(`Locked ${targetLabel} → ${category}${countNote}`);
+      select.blur();
+      await Promise.all([fetchStatus(), fetchSummary()]);
+    } catch {
+      showToast("Could not save category rule.", true);
+    } finally {
+      select.disabled = false;
+    }
+  });
+
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".rule-reset");
+    if (!btn) return;
+    const matchType = btn.dataset.matchType || "";
+    const pattern = btn.dataset.pattern || "";
+    if (!pattern) return;
+
+    btn.disabled = true;
+    try {
+      const params = new URLSearchParams({ match_type: matchType, pattern });
+      const res = await fetch(`/api/rules?${params.toString()}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error("Failed to remove rule");
+      const label = matchType === "channel" ? `channel "${pattern}"` : "video";
+      showToast(`Removed custom rule for ${label}`);
+      btn.blur();
+      await Promise.all([fetchStatus(), fetchSummary()]);
+    } catch {
+      showToast("Could not remove custom rule.", true);
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   document.getElementById("btn-save-settings").addEventListener("click", async () => {
@@ -734,15 +1141,27 @@ function setupEvents() {
       idle_threshold_sec: Math.max(30, parseInt(document.getElementById("set-idle").value, 10) || 180),
       track_ghost_cursor: document.getElementById("set-cursor").checked,
       track_incognito: document.getElementById("set-incognito").checked,
+      focus_guard_enabled: document.getElementById("set-guard-enabled")?.checked ?? true,
+      daily_recreational_budget_min: Math.max(
+        5,
+        Math.min(720, parseInt(document.getElementById("set-budget-min")?.value, 10) || 45)
+      ),
+      distraction_streak_alert_min: Math.max(
+        3,
+        Math.min(180, parseInt(document.getElementById("set-streak-min")?.value, 10) || 15)
+      ),
     };
     await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+    alertSnoozedUntil = 0;
+    snoozedStatus = "";
     const msg = document.getElementById("settings-msg");
     msg.classList.remove("hidden");
     setTimeout(() => msg.classList.add("hidden"), 2000);
+    await Promise.all([fetchStatus(), fetchSummary()]);
   });
 
   document.getElementById("btn-clear-data").addEventListener("click", async () => {
