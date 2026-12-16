@@ -643,14 +643,86 @@
               </div>
             </div>
 
-            <div class="panel">
+          <div class="panel" id="rules-manager">
               <div class="p-5 border-b border-[var(--border)] space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 class="text-sm font-semibold">Custom Category Rules</h3>
+                    <h3 class="text-sm font-semibold">Custom Category Rules &amp; Audit</h3>
                     <p class="text-xs text-[var(--text-muted)]">Priority: Video &rarr; Channel &rarr; Website &rarr; App. Changes update history retroactively.</p>
                   </div>
-                  <span id="rules-count-badge" class="tag-pill tag-accent font-mono">0 rules</span>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span id="rules-count-badge" class="tag-pill tag-accent font-mono">0 rules</span>
+                    <button id="btn-export-rules" type="button" class="btn" title="Export custom rules as a JSON Rule Pack">
+                      <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                      <span>Export Pack</span>
+                    </button>
+                    <button id="btn-import-rules" type="button" class="btn" title="Import a JSON Rule Pack with conflict preview">
+                      <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                      <span>Import Pack</span>
+                    </button>
+                    <input id="rule-pack-file-input" type="file" accept=".json,application/json" class="hidden" />
+                    <button id="btn-refresh-rule-audit" type="button" class="btn btn-icon" title="Refresh rule audit metrics">
+                      <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div class="p-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+                    <div class="eyebrow">Rule Coverage</div>
+                    <div id="audit-coverage-pct" class="font-mono text-base font-bold text-[var(--accent)] mt-1">0%</div>
+                    <div id="audit-coverage-meta" class="text-[11px] text-[var(--text-muted)] truncate mt-0.5">0m covered</div>
+                  </div>
+                  <div class="p-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+                    <div class="eyebrow">Active Rules</div>
+                    <div id="audit-active-count" class="font-mono text-base font-bold text-[var(--focus)] mt-1">0</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Matching history</div>
+                  </div>
+                  <div class="p-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+                    <div class="eyebrow">Unused Rules</div>
+                    <div id="audit-unused-count" class="font-mono text-base font-bold text-[var(--text-secondary)] mt-1">0</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Zero hits so far</div>
+                  </div>
+                  <div class="p-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+                    <div class="eyebrow">Overlaps / Redundant</div>
+                    <div id="audit-issues-count" class="font-mono text-base font-bold text-[var(--leisure)] mt-1">0</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Shadowed or duplicate</div>
+                  </div>
+                </div>
+
+                <div id="rule-import-preview" class="hidden p-4 rounded-lg bg-[var(--surface-2)] border border-[var(--accent-border)] space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="eyebrow text-[var(--accent)]">Rule Pack Import Preview</div>
+                      <div id="import-preview-title" class="text-sm font-semibold truncate mt-0.5">Rule Pack</div>
+                    </div>
+                    <div id="import-preview-counts" class="flex flex-wrap items-center gap-1.5"></div>
+                  </div>
+
+                  <div id="import-preview-list" class="max-h-52 overflow-y-auto space-y-1.5 text-xs"></div>
+
+                  <div id="import-prod-cats-wrap" class="hidden pt-2 border-t border-[var(--border)]">
+                    <label class="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+                      <input id="import-prod-cats-checkbox" type="checkbox" class="accent-[var(--accent)]" />
+                      <span>Also update Productive Categories from pack</span>
+                      <span id="import-prod-cats-hint" class="font-mono text-[11px] text-[var(--text-muted)]"></span>
+                    </label>
+                  </div>
+
+                  <div class="pt-2 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                      <span class="text-xs text-[var(--text-muted)]">Conflict mode:</span>
+                      <select id="import-strategy" class="gf-select">
+                        <option value="overwrite">Overwrite conflicts</option>
+                        <option value="skip_conflicts">Skip conflicts (add new only)</option>
+                        <option value="replace_all">Replace all existing rules</option>
+                      </select>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <button id="btn-cancel-rule-import" type="button" class="btn">Cancel</button>
+                      <button id="btn-apply-rule-import" type="button" class="btn btn-primary">Apply Rule Pack</button>
+                    </div>
+                  </div>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -666,13 +738,22 @@
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <select id="rules-type-filter" class="gf-select">
-                    <option value="all">All Rule Types</option>
-                    <option value="app">Apps</option>
-                    <option value="domain">Websites</option>
-                    <option value="channel">YouTube Channels</option>
-                    <option value="content_id">YouTube Videos</option>
-                  </select>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <select id="rules-type-filter" class="gf-select">
+                      <option value="all">All Rule Types</option>
+                      <option value="app">Apps</option>
+                      <option value="domain">Websites</option>
+                      <option value="channel">YouTube Channels</option>
+                      <option value="content_id">YouTube Videos</option>
+                    </select>
+                    <select id="rules-status-filter" class="gf-select">
+                      <option value="all">All Audit Statuses</option>
+                      <option value="active">Active</option>
+                      <option value="unused">Unused</option>
+                      <option value="overlapped">Overlapped / Shadowed</option>
+                      <option value="redundant">Redundant</option>
+                    </select>
+                  </div>
                   <input id="rules-search" type="text" placeholder="Filter saved rules..." class="gf-input w-60" />
                 </div>
               </div>
@@ -684,10 +765,54 @@
                       <th>Type</th>
                       <th>Target</th>
                       <th>Category</th>
+                      <th>Audit</th>
                       <th class="text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody id="table-rules"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel" id="snapshot-manager">
+              <div class="p-5 border-b border-[var(--border)] space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 class="text-sm font-semibold">SQLite Snapshots</h3>
+                    <p class="text-xs text-[var(--text-muted)]">Local backups in %LOCALAPPDATA%\GhostFlow\snapshots. Restoring creates an automatic safety backup first.</p>
+                  </div>
+                  <span id="snapshots-count-badge" class="tag-pill tag-accent font-mono">0 snapshots</span>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                  <input id="snapshot-note-input" type="text" maxlength="60" placeholder="Optional label (e.g. before-rules-refactor)" class="gf-input flex-1 min-w-[200px]" />
+                  <label class="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] px-2 cursor-pointer select-none">
+                    <input id="snapshot-include-settings" type="checkbox" checked class="accent-[var(--accent)]" />
+                    <span>Include settings</span>
+                  </label>
+                  <button id="btn-create-snapshot" type="button" class="btn btn-primary">
+                    <i data-lucide="database-backup" class="w-3.5 h-3.5"></i>
+                    <span>Create Snapshot</span>
+                  </button>
+                  <button id="btn-refresh-snapshots" type="button" class="btn btn-icon" title="Refresh snapshots">
+                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+
+                <div id="snapshot-status" class="text-xs font-medium text-[var(--text-muted)] hidden"></div>
+              </div>
+
+              <div class="overflow-x-auto">
+                <table class="gf-table">
+                  <thead>
+                    <tr>
+                      <th>Snapshot</th>
+                      <th>Created</th>
+                      <th>Size</th>
+                      <th class="text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="table-snapshots"></tbody>
                 </table>
               </div>
             </div>

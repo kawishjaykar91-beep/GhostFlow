@@ -86,6 +86,9 @@ let latestYoutube = null;
 let latestTrendsDays = [];
 let latestTrendsHourly = [];
 let latestRules = [];
+let latestSnapshots = [];
+let latestRuleAudit = null;
+let pendingRulePack = null;
 let ribbonSegments = [];
 
 let defaultProductiveCats = [
@@ -1068,6 +1071,7 @@ function switchView(viewName) {
   if (viewName === "settings") {
     loadSettingsUI();
     loadRulesUI();
+    loadSnapshotsUI();
   }
 }
 
@@ -1281,6 +1285,8 @@ function getCommandList() {
     { group: "Export", label: "Export Activity as JSON (Current Range)", shortcut: "JSON", run: () => triggerExport("activity", "json") },
     { group: "Export", label: "Export YouTube Intel as CSV", shortcut: "CSV", run: () => triggerExport("youtube", "csv") },
     { group: "Export", label: "Export YouTube Intel as JSON", shortcut: "JSON", run: () => triggerExport("youtube", "json") },
+    { group: "Backup", label: "Create SQLite Snapshot Now", shortcut: "DB", run: () => handleCreateSnapshot("quick") },
+    { group: "Backup", label: "Export Category Rule Pack (JSON)", shortcut: "Rules", run: () => triggerRulePackExport() },
   ];
 
   if (phantomUnlocked) {
@@ -1583,6 +1589,72 @@ function renderProductiveCatsGrid() {
   }).join("");
 }
 
+function getRuleAuditEntry(rule) {
+  const key = `${(rule.match_type || "").toLowerCase()}:${(rule.pattern || "").trim().toLowerCase()}`;
+  return latestRuleAudit?.by_key?.[key] || null;
+}
+
+function renderRuleAuditSummary(audit) {
+  const summary = audit?.summary || {};
+  const items = Array.isArray(audit?.items) ? audit.items : [];
+  const covPctEl = document.getElementById("audit-coverage-pct");
+  const covMetaEl = document.getElementById("audit-coverage-meta");
+  const activeEl = document.getElementById("audit-active-count");
+  const unusedEl = document.getElementById("audit-unused-count");
+  const issuesEl = document.getElementById("audit-issues-count");
+
+  const pct = Number(summary.coverage_pct || 0);
+  const coveredSec = Number(summary.covered_sec || 0);
+  const coveredInt = Number(summary.covered_intervals || 0);
+  const issuesCount = items.filter(
+    (it) => it.status === "overlapped" || it.status === "shadowed" || it.status === "redundant"
+  ).length;
+
+  if (covPctEl) covPctEl.textContent = `${pct}%`;
+  if (covMetaEl) {
+    covMetaEl.textContent = `${fmtDuration(coveredSec)} (${fmtNum(coveredInt)} slices)`;
+  }
+  if (activeEl) activeEl.textContent = fmtNum(summary.active_rules || 0);
+  if (unusedEl) unusedEl.textContent = fmtNum(summary.unused_rules || 0);
+  if (issuesEl) issuesEl.textContent = fmtNum(issuesCount);
+}
+
+function buildRuleAuditCell(audit) {
+  if (!audit) {
+    return `<span class="tag-pill">Pending</span>`;
+  }
+
+  const statusMeta = {
+    active: { label: "Active", cls: "tag-focus" },
+    unused: { label: "Unused", cls: "" },
+    overlapped: { label: "Overlapped", cls: "tag-leisure" },
+    shadowed: { label: "Shadowed", cls: "tag-danger" },
+    redundant: { label: "Redundant", cls: "tag-leisure" },
+  };
+  const meta = statusMeta[audit.status] || statusMeta.unused;
+  const hitText =
+    audit.hit_count > 0
+      ? `${fmtNum(audit.hit_count)} ${audit.hit_count === 1 ? "hit" : "hits"} • ${fmtDuration(audit.total_sec)}`
+      : "0 hits";
+
+  let detailLine = "";
+  if (audit.shadowed_count > 0 && Array.isArray(audit.shadowed_by) && audit.shadowed_by.length) {
+    detailLine = `Shadowed ${fmtNum(audit.shadowed_count)}× by ${audit.shadowed_by.slice(0, 2).join(", ")}`;
+  } else if (audit.is_redundant && Array.isArray(audit.redundant_with) && audit.redundant_with.length) {
+    detailLine = `Same result as ${audit.redundant_with.slice(0, 2).join(", ")}`;
+  }
+
+  return `
+    <div class="space-y-1">
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <span class="tag-pill ${meta.cls}" style="padding: 1px 6px; font-size: 10px;">${esc(meta.label)}</span>
+        <span class="font-mono text-[11px] text-[var(--text-secondary)]">${esc(hitText)}</span>
+      </div>
+      ${detailLine ? `<div class="text-[11px] text-[var(--text-muted)] truncate max-w-[220px]" title="${esc(detailLine)}">${esc(detailLine)}</div>` : ""}
+    </div>
+  `;
+}
+
 function renderRulesTable() {
   const tbody = document.getElementById("table-rules");
   const countBadge = document.getElementById("rules-count-badge");
@@ -1594,12 +1666,24 @@ function renderRulesTable() {
   }
 
   const typeFilter = document.getElementById("rules-type-filter")?.value || "all";
+  const statusFilter = document.getElementById("rules-status-filter")?.value || "all";
   const query = (document.getElementById("rules-search")?.value || "").trim().toLowerCase();
 
   const filtered = latestRules.filter((r) => {
     if (typeFilter !== "all" && r.match_type !== typeFilter) return false;
+
+    const audit = getRuleAuditEntry(r);
+    const status = audit?.status || "unused";
+    if (statusFilter !== "all") {
+      if (statusFilter === "overlapped") {
+        if (status !== "overlapped" && status !== "shadowed") return false;
+      } else if (status !== statusFilter) {
+        return false;
+      }
+    }
+
     if (query) {
-      const hay = `${r.match_type} ${r.pattern} ${r.category} ${r.display_title || ""} ${r.display_subtitle || ""}`.toLowerCase();
+      const hay = `${r.match_type} ${r.pattern} ${r.category} ${r.display_title || ""} ${r.display_subtitle || ""} ${status}`.toLowerCase();
       if (!hay.includes(query)) return false;
     }
     return true;
@@ -1611,7 +1695,7 @@ function renderRulesTable() {
       : "No custom rules saved yet. Add one above or override any category dropdown in YouTube Intel or Timeline.";
     tbody.innerHTML = `
       <tr>
-        <td colspan="4" class="text-center text-xs text-[var(--text-muted)] py-8">${msg}</td>
+        <td colspan="5" class="text-center text-xs text-[var(--text-muted)] py-8">${msg}</td>
       </tr>
     `;
     return;
@@ -1626,6 +1710,7 @@ function renderRulesTable() {
         r.match_type === "content_id" && r.display_title
           ? `${r.display_subtitle ? r.display_subtitle + " • " : ""}ID: ${r.pattern}`
           : "";
+      const audit = getRuleAuditEntry(r);
 
       return `
         <tr>
@@ -1642,6 +1727,7 @@ function renderRulesTable() {
               showReset: false,
             })}
           </td>
+          <td>${buildRuleAuditCell(audit)}</td>
           <td class="text-right whitespace-nowrap">
             <button
               type="button"
@@ -1659,15 +1745,418 @@ function renderRulesTable() {
     .join("");
 }
 
-async function loadRulesUI() {
+async function loadRulesUI(notify = false) {
   try {
-    const res = await fetch("/api/rules");
-    const data = await res.json();
-    syncAvailableCategories(data.categories);
-    latestRules = Array.isArray(data.items) ? data.items : [];
+    const [rulesRes, auditRes] = await Promise.all([
+      fetch("/api/rules"),
+      fetch("/api/rules/audit"),
+    ]);
+    const rulesData = await rulesRes.json();
+    const auditData = auditRes.ok ? await auditRes.json() : null;
+
+    syncAvailableCategories(rulesData.categories);
+    latestRules = Array.isArray(rulesData.items) ? rulesData.items : [];
+    latestRuleAudit = auditData;
+
+    renderRuleAuditSummary(latestRuleAudit);
     renderRulesTable();
+    if (notify) showToast("Rule audit refreshed");
   } catch (err) {
     console.error(err);
+    if (notify) showToast("Could not refresh rule audit.", true);
+  }
+}
+
+function triggerRulePackExport() {
+  const link = document.createElement("a");
+  link.href = "/api/rules/export";
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  showToast("Downloading Rule Pack JSON...");
+}
+
+function closeRuleImportPreview() {
+  pendingRulePack = null;
+  document.getElementById("rule-import-preview")?.classList.add("hidden");
+  const fileInput = document.getElementById("rule-pack-file-input");
+  if (fileInput) fileInput.value = "";
+}
+
+function renderRuleImportPreview(preview) {
+  const wrap = document.getElementById("rule-import-preview");
+  const titleEl = document.getElementById("import-preview-title");
+  const countsEl = document.getElementById("import-preview-counts");
+  const listEl = document.getElementById("import-preview-list");
+  const prodWrap = document.getElementById("import-prod-cats-wrap");
+  const prodCheckbox = document.getElementById("import-prod-cats-checkbox");
+  const prodHint = document.getElementById("import-prod-cats-hint");
+  if (!wrap || !listEl) return;
+
+  const s = preview.summary || {};
+  if (titleEl) {
+    titleEl.textContent = `${preview.name || "Rule Pack"} (${s.total_in_pack || 0} valid rules)`;
+  }
+
+  if (countsEl) {
+    const badges = [
+      `<span class="tag-pill tag-focus font-mono">${s.new_count || 0} new</span>`,
+      `<span class="tag-pill tag-leisure font-mono">${s.conflict_count || 0} conflicts</span>`,
+      `<span class="tag-pill font-mono">${s.unchanged_count || 0} unchanged</span>`,
+    ];
+    if (s.invalid_count > 0) {
+      badges.push(`<span class="tag-pill tag-danger font-mono">${s.invalid_count} invalid</span>`);
+    }
+    countsEl.innerHTML = badges.join("");
+  }
+
+  const rows = [];
+  (preview.conflicts || []).forEach((c) => {
+    const typeNote = c.type_changed
+      ? ` (${c.existing_match_type} → ${c.incoming_match_type})`
+      : "";
+    rows.push(`
+      <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[var(--surface)] border border-[var(--leisure-border)]">
+        <div class="min-w-0 flex items-center gap-2">
+          <span class="tag-pill tag-leisure" style="padding: 1px 6px; font-size: 10px;">CONFLICT</span>
+          <span class="font-mono truncate text-[var(--text)]">${esc(c.pattern)}${esc(typeNote)}</span>
+        </div>
+        <span class="font-mono text-[11px] shrink-0 text-[var(--text-secondary)]">${esc(c.existing_category)} &rarr; <strong class="text-[var(--text)]">${esc(c.incoming_category)}</strong></span>
+      </div>
+    `);
+  });
+
+  (preview.new || []).forEach((r) => {
+    rows.push(`
+      <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[var(--surface)] border border-[var(--border)]">
+        <div class="min-w-0 flex items-center gap-2">
+          <span class="tag-pill tag-focus" style="padding: 1px 6px; font-size: 10px;">NEW</span>
+          <span class="font-mono text-[10px] uppercase text-[var(--text-muted)]">${esc(r.match_type)}</span>
+          <span class="font-mono truncate text-[var(--text)]">${esc(r.pattern)}</span>
+        </div>
+        <span class="font-mono text-[11px] shrink-0 text-[var(--focus)]">${esc(r.category)}</span>
+      </div>
+    `);
+  });
+
+  (preview.invalid || []).forEach((inv) => {
+    rows.push(`
+      <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[var(--surface)] border border-[var(--danger-border)]">
+        <div class="min-w-0 flex items-center gap-2">
+          <span class="tag-pill tag-danger" style="padding: 1px 6px; font-size: 10px;">INVALID</span>
+          <span class="font-mono truncate text-[var(--text)]">${esc(inv.pattern || `Item #${inv.index}`)}</span>
+        </div>
+        <span class="text-[11px] shrink-0 text-[var(--danger)]">${esc(inv.reason || "Invalid rule")}</span>
+      </div>
+    `);
+  });
+
+  if (!rows.length) {
+    listEl.innerHTML = `<div class="text-xs text-[var(--text-muted)] py-2">All rules in this pack already match your current rules.</div>`;
+  } else {
+    const shown = rows.slice(0, 40);
+    if (rows.length > 40) {
+      shown.push(`<div class="text-center text-[11px] text-[var(--text-muted)] py-1">+${rows.length - 40} more items</div>`);
+    }
+    listEl.innerHTML = shown.join("");
+  }
+
+  const prod = preview.productive_categories;
+  if (prodWrap && prodCheckbox && prodHint) {
+    if (prod && Array.isArray(prod.incoming) && prod.incoming.length) {
+      prodWrap.classList.remove("hidden");
+      prodCheckbox.checked = Boolean(prod.has_changes);
+      const parts = [];
+      if (prod.added?.length) parts.push(`+${prod.added.length}`);
+      if (prod.removed?.length) parts.push(`-${prod.removed.length}`);
+      prodHint.textContent = parts.length ? `(${parts.join(" / ")})` : "(same as current)";
+    } else {
+      prodWrap.classList.add("hidden");
+      prodCheckbox.checked = false;
+      prodHint.textContent = "";
+    }
+  }
+
+  wrap.classList.remove("hidden");
+}
+
+async function handleRulePackFileSelect(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error("Selected file is not valid JSON.");
+    }
+
+    const res = await fetch("/api/rules/import/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pack: parsed }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not preview rule pack");
+
+    pendingRulePack = parsed;
+    renderRuleImportPreview(data);
+  } catch (err) {
+    closeRuleImportPreview();
+    showToast(err.message || "Could not read rule pack.", true);
+  }
+}
+
+async function handleApplyRulePackImport() {
+  if (!pendingRulePack) return;
+  const strategy = document.getElementById("import-strategy")?.value || "overwrite";
+  const importProd = Boolean(document.getElementById("import-prod-cats-checkbox")?.checked);
+  const btn = document.getElementById("btn-apply-rule-import");
+
+  if (strategy === "replace_all") {
+    const ok = confirm("Replace ALL existing custom rules with this rule pack?");
+    if (!ok) return;
+  }
+
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch("/api/rules/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pack: pendingRulePack,
+        strategy,
+        import_productive_categories: importProd,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Rule pack import failed");
+
+    closeRuleImportPreview();
+    const rowNote = data.updated_rows > 0 ? ` • ${data.updated_rows} slices updated` : "";
+    showToast(`Applied ${data.applied_count} rules (${data.skipped_count} skipped)${rowNote}`);
+    await Promise.all([
+      loadRulesUI(),
+      loadSettingsUI(),
+      fetchStatus(),
+      fetchSummary(),
+      fetchTrends(),
+    ]);
+  } catch (err) {
+    showToast(err.message || "Could not apply rule pack.", true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function fmtBytes(bytes) {
+  const b = Number(bytes || 0);
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function fmtDateTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString([], {
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function setSnapshotStatus(message, isError = false) {
+  const el = document.getElementById("snapshot-status");
+  if (!el) return;
+  if (!message) {
+    el.textContent = "";
+    el.classList.add("hidden");
+    return;
+  }
+  el.textContent = message;
+  el.style.color = isError ? "var(--danger)" : "var(--focus)";
+  el.classList.remove("hidden");
+}
+
+function renderSnapshotsTable() {
+  const tbody = document.getElementById("table-snapshots");
+  const badge = document.getElementById("snapshots-count-badge");
+  if (!tbody) return;
+
+  if (badge) {
+    const n = latestSnapshots.length;
+    badge.textContent = `${n} ${n === 1 ? "snapshot" : "snapshots"}`;
+  }
+
+  if (!latestSnapshots.length) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="4" class="text-center text-xs text-[var(--text-muted)] py-8">
+          No snapshots yet. Create one above to back up your SQLite database locally.
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  tbody.innerHTML = latestSnapshots
+    .map((s) => {
+      const preBadge = s.is_pre_restore
+        ? `<span class="tag-pill tag-leisure ml-2" style="padding: 1px 6px; font-size: 10px;">PRE-RESTORE</span>`
+        : "";
+      const settingsBadge = s.has_settings
+        ? `<span class="tag-pill tag-focus ml-1.5" style="padding: 1px 6px; font-size: 10px;">+SETTINGS</span>`
+        : "";
+      const noteHtml = s.note
+        ? `<div class="text-xs text-[var(--text-muted)] truncate mt-0.5">${esc(s.note)}</div>`
+        : "";
+
+      return `
+        <tr>
+          <td class="max-w-sm">
+            <div class="flex items-center min-w-0">
+              <span class="font-mono text-xs font-medium truncate text-[var(--text)]">${esc(s.filename)}</span>
+              ${preBadge}
+              ${settingsBadge}
+            </div>
+            ${noteHtml}
+          </td>
+          <td class="font-mono text-xs text-[var(--text-secondary)] whitespace-nowrap">${esc(fmtDateTime(s.created_at))}</td>
+          <td class="font-mono text-xs text-[var(--text-muted)] whitespace-nowrap">${esc(fmtBytes(s.size_bytes))}</td>
+          <td class="text-right whitespace-nowrap">
+            <div class="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                data-snap-restore="${esc(s.filename)}"
+                class="btn"
+                style="padding: 4px 10px; font-size: 11px;"
+              >
+                Restore
+              </button>
+              <button
+                type="button"
+                data-snap-delete="${esc(s.filename)}"
+                class="btn btn-danger"
+                style="padding: 4px 10px; font-size: 11px;"
+              >
+                Delete
+              </button>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function loadSnapshotsUI(notify = false) {
+  try {
+    const res = await fetch("/api/snapshots");
+    const data = await res.json();
+    latestSnapshots = Array.isArray(data.snapshots) ? data.snapshots : [];
+    renderSnapshotsTable();
+    if (notify) showToast("Snapshots refreshed");
+  } catch (err) {
+    console.error(err);
+    if (notify) showToast("Could not load snapshots.", true);
+  }
+}
+
+async function handleCreateSnapshot(quickNote = null) {
+  const noteInput = document.getElementById("snapshot-note-input");
+  const incToggle = document.getElementById("snapshot-include-settings");
+  const btn = document.getElementById("btn-create-snapshot");
+
+  const note = quickNote !== null ? quickNote : (noteInput?.value || "").trim();
+  const includeSettings = quickNote !== null ? true : incToggle?.checked !== false;
+
+  if (btn) btn.disabled = true;
+  setSnapshotStatus("Creating snapshot and running integrity check...");
+
+  try {
+    const res = await fetch("/api/snapshots", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ note, include_settings: includeSettings }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Snapshot failed");
+
+    if (quickNote === null && noteInput) noteInput.value = "";
+    const snapName = data.snapshot?.filename || "snapshot";
+    setSnapshotStatus(`Saved ${snapName} (integrity verified).`);
+    showToast(`Snapshot created: ${snapName}`);
+    await loadSnapshotsUI();
+  } catch (err) {
+    setSnapshotStatus(err.message || "Could not create snapshot.", true);
+    showToast(err.message || "Could not create snapshot.", true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function handleRestoreSnapshot(filename, triggerBtn = null) {
+  const ok = confirm(
+    `Restore "${filename}"?\n\nAn automatic pre-restore safety backup of your current database will be saved first.`
+  );
+  if (!ok) return;
+
+  const incToggle = document.getElementById("snapshot-include-settings");
+  const restoreSettings = incToggle?.checked !== false;
+
+  if (triggerBtn) triggerBtn.disabled = true;
+  setSnapshotStatus(`Restoring ${filename}...`);
+
+  try {
+    const res = await fetch("/api/snapshots/restore", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename, restore_settings: restoreSettings }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Restore failed");
+
+    setSnapshotStatus(`Restored ${data.restored} (safety backup: ${data.safety_backup}).`);
+    showToast(`Restored ${data.restored}`);
+    await Promise.all([
+      loadSnapshotsUI(),
+      loadSettingsUI(),
+      loadRulesUI(),
+      fetchStatus(),
+      fetchSummary(),
+      fetchTrends(),
+    ]);
+  } catch (err) {
+    setSnapshotStatus(err.message || "Could not restore snapshot.", true);
+    showToast(err.message || "Could not restore snapshot.", true);
+  } finally {
+    if (triggerBtn) triggerBtn.disabled = false;
+  }
+}
+
+async function handleDeleteSnapshot(filename, triggerBtn = null) {
+  if (!confirm(`Delete snapshot "${filename}" permanently?`)) return;
+
+  if (triggerBtn) triggerBtn.disabled = true;
+  try {
+    const res = await fetch(`/api/snapshots/${encodeURIComponent(filename)}`, {
+      method: "DELETE",
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Delete failed");
+
+    setSnapshotStatus(`Deleted ${filename}.`);
+    showToast(`Deleted snapshot: ${filename}`);
+    await loadSnapshotsUI();
+  } catch (err) {
+    setSnapshotStatus(err.message || "Could not delete snapshot.", true);
+    showToast(err.message || "Could not delete snapshot.", true);
+  } finally {
+    if (triggerBtn) triggerBtn.disabled = false;
   }
 }
 
@@ -2972,6 +3461,26 @@ function setupEvents() {
   document.getElementById("btn-add-rule")?.addEventListener("click", handleAddRule);
   document.getElementById("rules-type-filter")?.addEventListener("change", renderRulesTable);
   document.getElementById("rules-search")?.addEventListener("input", renderRulesTable);
+  document.getElementById("rules-status-filter")?.addEventListener("change", renderRulesTable);
+
+  document.getElementById("btn-export-rules")?.addEventListener("click", triggerRulePackExport);
+
+  document.getElementById("btn-import-rules")?.addEventListener("click", () => {
+    document.getElementById("rule-pack-file-input")?.click();
+  });
+
+  document.getElementById("rule-pack-file-input")?.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) handleRulePackFileSelect(file);
+  });
+
+  document.getElementById("btn-refresh-rule-audit")?.addEventListener("click", () => {
+    loadRulesUI(true);
+  });
+
+  document.getElementById("btn-cancel-rule-import")?.addEventListener("click", closeRuleImportPreview);
+
+  document.getElementById("btn-apply-rule-import")?.addEventListener("click", handleApplyRulePackImport);
 
   document.getElementById("productive-cats-grid")?.addEventListener("click", (e) => {
     const chip = e.target.closest(".prod-cat-chip");
@@ -3116,6 +3625,33 @@ function setupEvents() {
     await Promise.all([fetchStatus(), fetchSummary()]);
   });
 
+  document.getElementById("btn-create-snapshot")?.addEventListener("click", () => {
+    handleCreateSnapshot();
+  });
+
+  document.getElementById("btn-refresh-snapshots")?.addEventListener("click", () => {
+    loadSnapshotsUI(true);
+  });
+
+  document.getElementById("snapshot-note-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      handleCreateSnapshot();
+    }
+  });
+
+  document.getElementById("table-snapshots")?.addEventListener("click", (e) => {
+    const restoreBtn = e.target.closest("[data-snap-restore]");
+    if (restoreBtn) {
+      handleRestoreSnapshot(restoreBtn.dataset.snapRestore, restoreBtn);
+      return;
+    }
+    const deleteBtn = e.target.closest("[data-snap-delete]");
+    if (deleteBtn) {
+      handleDeleteSnapshot(deleteBtn.dataset.snapDelete, deleteBtn);
+    }
+  });
+  
   // Clear all data
   document.getElementById("btn-clear-data")?.addEventListener("click", async () => {
     if (!confirm("Delete all recorded activity history? This cannot be undone.")) return;
@@ -3156,6 +3692,7 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchSummary();
   loadSettingsUI();
   loadRulesUI();
+  loadSnapshotsUI();
 
   setInterval(() => {
     fetchStatus();

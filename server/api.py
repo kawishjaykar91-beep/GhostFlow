@@ -23,6 +23,22 @@ from core.database import (
 )
 from core.engine import engine
 
+import core.config as core_config
+from core.snapshots import (
+    create_snapshot,
+    delete_snapshot,
+    list_snapshots,
+    restore_snapshot,
+)
+
+from typing import Any
+from core.rule_packs import (
+    apply_rule_pack_import,
+    audit_category_rules,
+    build_rule_pack,
+    preview_rule_pack_import,
+)
+
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 
 ALLOWED_RULE_TYPES = {"app", "domain", "content_id", "channel"}
@@ -54,7 +70,6 @@ class RulePayload(BaseModel):
     pattern: str
     category: str
 
-
 class SettingsPayload(BaseModel):
     idle_threshold_sec: int | None = None
     track_ghost_cursor: bool | None = None
@@ -64,6 +79,24 @@ class SettingsPayload(BaseModel):
     distraction_streak_alert_min: int | None = None
     productive_categories: list[str] | None = None
 
+
+class SnapshotCreatePayload(BaseModel):
+    note: str = ""
+    include_settings: bool = True
+
+
+class SnapshotRestorePayload(BaseModel):
+    filename: str
+    restore_settings: bool = True
+
+class RulePackPreviewPayload(BaseModel):
+    pack: dict[str, Any]
+
+
+class RulePackImportPayload(BaseModel):
+    pack: dict[str, Any]
+    strategy: str = "overwrite"
+    import_productive_categories: bool = False
 
 def _fmt_short_min(seconds: float) -> str:
     mins = max(1, int(round(seconds / 60.0)))
@@ -991,6 +1024,72 @@ def api_delete_rule(
     deleted = delete_category_rule(match_type, pattern)
     return {"ok": True, "deleted": deleted}
 
+@app.get("/api/rules/audit")
+def api_audit_rules():
+    return audit_category_rules()
+
+
+@app.get("/api/rules/export")
+def api_export_rule_pack(
+    name: str = Query("GhostFlow Rule Pack"),
+    description: str = Query(""),
+    include_productive: bool = Query(True),
+):
+    pack = build_rule_pack(
+        name=name,
+        description=description,
+        include_productive_categories=include_productive,
+    )
+    date_tag = datetime.now().strftime("%Y-%m-%d")
+    filename = f"ghostflow_rule_pack_{date_tag}.json"
+    return JSONResponse(
+        content=pack,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/api/rules/import/preview")
+def api_preview_rule_pack(payload: RulePackPreviewPayload):
+    try:
+        preview = preview_rule_pack_import(
+            payload.pack,
+            available_categories=AVAILABLE_CATEGORIES,
+        )
+        return {"ok": True, **preview}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/rules/import")
+def api_import_rule_pack(payload: RulePackImportPayload):
+    try:
+        result = apply_rule_pack_import(
+            payload.pack,
+            strategy=payload.strategy,
+            import_productive_categories=payload.import_productive_categories,
+            available_categories=AVAILABLE_CATEGORIES,
+        )
+        prod_cats = result["productive_categories"]
+        if result["productive_categories_updated"]:
+            prod_set = set(prod_cats)
+            with engine._lock:
+                live = engine._current_slice
+                if live and not live.get("is_idle"):
+                    live["is_productive"] = live.get("category", "Other") in prod_set
+        for rule in result["applied_rules"]:
+            _apply_rule_to_live_slice(
+                rule["match_type"],
+                rule["pattern"],
+                rule["category"],
+                prod_cats,
+            )
+        return {"ok": True, **result}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 @app.get("/api/settings")
 def api_get_settings():
@@ -1205,6 +1304,89 @@ def api_clear_data():
     clear_all_data()
     engine.reset_current()
     return {"ok": True}
+
+
+def _get_db_path() -> Path:
+    conn = get_connection()
+    try:
+        rows = conn.execute("PRAGMA database_list").fetchall()
+        for r in rows:
+            if r[1] == "main" and r[2]:
+                return Path(r[2])
+    finally:
+        conn.close()
+    raise RuntimeError("Active SQLite database path could not be resolved.")
+
+
+def _get_settings_path(db_path: Path) -> Path | None:
+    for attr in ("SETTINGS_PATH", "SETTINGS_FILE", "CONFIG_PATH", "CONFIG_FILE"):
+        val = getattr(core_config, attr, None)
+        if val:
+            return Path(val)
+    for candidate in ("settings.json", "config.json"):
+        path = db_path.parent / candidate
+        if path.exists():
+            return path
+    return db_path.parent / "settings.json"
+
+
+@app.get("/api/snapshots")
+def api_list_snapshots():
+    db_path = _get_db_path()
+    return {"snapshots": list_snapshots(db_path)}
+
+
+@app.post("/api/snapshots")
+def api_create_snapshot(payload: SnapshotCreatePayload):
+    try:
+        db_path = _get_db_path()
+        settings_path = _get_settings_path(db_path) if payload.include_settings else None
+        snap = create_snapshot(
+            db_path=db_path,
+            settings_path=settings_path,
+            note=payload.note,
+        )
+        return {"ok": True, "snapshot": snap}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/snapshots/restore")
+def api_restore_snapshot(payload: SnapshotRestorePayload):
+    db_path = _get_db_path()
+    settings_path = _get_settings_path(db_path)
+    was_paused = bool(engine.get_live_status().get("paused", False))
+    try:
+        if not was_paused:
+            engine.set_paused(True)
+        result = restore_snapshot(
+            db_path=db_path,
+            filename=payload.filename,
+            settings_path=settings_path,
+            restore_settings=payload.restore_settings,
+        )
+        engine.reset_current()
+        return {"ok": True, **result}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    finally:
+        if not was_paused:
+            engine.set_paused(False)
+
+
+@app.delete("/api/snapshots/{filename}")
+def api_delete_snapshot(filename: str):
+    try:
+        db_path = _get_db_path()
+        return {"ok": True, **delete_snapshot(db_path, filename)}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.websocket("/ws/extension")
