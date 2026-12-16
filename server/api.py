@@ -80,6 +80,17 @@ def _fmt_hour_window(hour: int) -> str:
     return f"{h0} – {h1}"
 
 
+def _fmt_hour_short(hour: int) -> str:
+    h = hour % 24
+    if h == 0:
+        return "12a"
+    if h < 12:
+        return f"{h}a"
+    if h == 12:
+        return "12p"
+    return f"{h - 12}p"
+
+
 def _fmt_clock(ts: float) -> str:
     if not ts:
         return ""
@@ -109,6 +120,33 @@ def _resolve_range(range_type: str) -> tuple[float, float, bool]:
     return start_ts, time.time() + 1.0, True
 
 
+def _recalculate_productivity(productive_cats: list[str]) -> int:
+    prod_set = set(productive_cats)
+    conn = get_connection()
+    if productive_cats:
+        placeholders = ",".join(["?"] * len(productive_cats))
+        cur = conn.execute(
+            f"""
+            UPDATE activity_intervals
+            SET is_productive = CASE WHEN category IN ({placeholders}) THEN 1 ELSE 0 END
+            WHERE is_idle = 0
+            """,
+            tuple(productive_cats),
+        )
+    else:
+        cur = conn.execute("UPDATE activity_intervals SET is_productive = 0 WHERE is_idle = 0")
+    updated = cur.rowcount if cur.rowcount is not None else 0
+    conn.commit()
+    conn.close()
+
+    with engine._lock:
+        live = engine._current_slice
+        if live and not live.get("is_idle"):
+            live["is_productive"] = live.get("category", "Other") in prod_set
+
+    return max(0, int(updated))
+
+
 def _add_duration_by_hour(buckets: list[float], start_ts: float, end_ts: float, duration_sec: float) -> None:
     if duration_sec <= 0:
         return
@@ -131,6 +169,92 @@ def _add_duration_by_hour(buckets: list[float], start_ts: float, end_ts: float, 
         buckets[dt.hour] += chunk
         remaining -= chunk
         cur = next_ts
+
+
+def _compute_hourly_distribution(
+    start_ts: float,
+    end_ts: float,
+    include_live: bool = True,
+) -> tuple[list[dict], dict]:
+    conn = get_connection()
+    rows = conn.execute(
+        """
+        SELECT start_ts, end_ts, duration_sec, is_productive
+        FROM activity_intervals
+        WHERE start_ts >= ? AND start_ts < ? AND is_idle = 0
+        """,
+        (start_ts, end_ts),
+    ).fetchall()
+    conn.close()
+
+    hourly_prod = [0.0] * 24
+    hourly_rec = [0.0] * 24
+    hourly_active = [0.0] * 24
+
+    for r in rows:
+        s_ts = float(r["start_ts"])
+        e_ts = float(r["end_ts"])
+        dur = float(r["duration_sec"])
+        _add_duration_by_hour(hourly_active, s_ts, e_ts, dur)
+        if r["is_productive"]:
+            _add_duration_by_hour(hourly_prod, s_ts, e_ts, dur)
+        else:
+            _add_duration_by_hour(hourly_rec, s_ts, e_ts, dur)
+
+    if include_live:
+        live = engine.get_current_slice_copy()
+        if (
+            live
+            and not live.get("is_idle")
+            and live.get("duration_sec", 0) >= 1.0
+            and start_ts <= live["start_ts"] < end_ts
+        ):
+            s_ts = float(live["start_ts"])
+            e_ts = float(live["end_ts"])
+            dur = float(live["duration_sec"])
+            _add_duration_by_hour(hourly_active, s_ts, e_ts, dur)
+            if live.get("is_productive"):
+                _add_duration_by_hour(hourly_prod, s_ts, e_ts, dur)
+            else:
+                _add_duration_by_hour(hourly_rec, s_ts, e_ts, dur)
+
+    peak_hour = None
+    peak_hour_sec = 0.0
+    hourly: list[dict] = []
+
+    for h in range(24):
+        prod_s = hourly_prod[h]
+        rec_s = hourly_rec[h]
+        act_s = hourly_active[h]
+        if prod_s > peak_hour_sec:
+            peak_hour_sec = prod_s
+            peak_hour = h
+        hourly.append({
+            "hour": h,
+            "label": _fmt_hour_short(h),
+            "window": _fmt_hour_window(h),
+            "productive_min": round(prod_s / 60.0, 1),
+            "recreational_min": round(rec_s / 60.0, 1),
+            "active_min": round(act_s / 60.0, 1),
+            "focus_pct": int(round((prod_s / act_s) * 100.0)) if act_s > 0 else 0,
+        })
+
+    peak_info = {
+        "peak_hour": peak_hour,
+        "peak_hour_label": (
+            _fmt_hour_window(peak_hour)
+            if peak_hour is not None and peak_hour_sec >= 60.0
+            else "Not enough data"
+        ),
+        "peak_hour_productive_sec": round(peak_hour_sec, 1),
+        "peak_hour_focus_pct": (
+            int(round((peak_hour_sec / hourly_active[peak_hour]) * 100.0))
+            if peak_hour is not None and hourly_active[peak_hour] > 0
+            else 0
+        ),
+    }
+
+    return hourly, peak_info
 
 
 def _compute_focus_insights(start_ts: float, end_ts: float, include_live: bool = True) -> dict:
@@ -257,7 +381,7 @@ def _compute_focus_insights(start_ts: float, end_ts: float, include_live: bool =
         streak_window = f"{_fmt_clock(longest_start)} – {_fmt_clock(longest_end)}"
 
     prod_ratio = (total_productive_sec / total_active_sec) if total_active_sec > 0 else 0.0
-    streak_bonus = min(1.0, longest_sec / 2700.0)  # full bonus at 45m deep work streak
+    streak_bonus = min(1.0, longest_sec / 2700.0)
     focus_score = round((prod_ratio * 75.0) + (streak_bonus * 25.0)) if total_active_sec >= 60.0 else 0
 
     return {
@@ -697,23 +821,85 @@ def api_summary(range_type: str = Query("today", alias="range")):
 def api_trends(days: int = 7):
     days = max(2, min(days, 30))
     now = datetime.now()
+    now_ts = time.time() + 1.0
+    window_start_dt = (now - timedelta(days=days - 1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+
     result = []
+    total_active_sec = 0.0
+    total_productive_sec = 0.0
+    total_recreational_sec = 0.0
+    total_deep_sessions = 0
+    active_days = 0
+    score_sum = 0
+    best_day_date = "None yet"
+    best_day_prod_sec = 0.0
 
     for offset in range(days - 1, -1, -1):
         day_dt = (now - timedelta(days=offset)).replace(hour=0, minute=0, second=0, microsecond=0)
         start_ts = day_dt.timestamp()
-        end_ts = (day_dt + timedelta(days=1)).timestamp()
+        end_ts = now_ts if offset == 0 else (day_dt + timedelta(days=1)).timestamp()
         data = get_analytics_summary(start_ts, end_ts)
         if offset == 0:
             data = _merge_live_slice(data, start_ts, end_ts)
+
+        act_sec = float(data["totals"]["active_sec"] or 0.0)
+        prod_sec = float(data["totals"]["productive_sec"] or 0.0)
+        rec_sec = float(data["totals"]["recreational_sec"] or 0.0)
+        day_ins = _compute_focus_insights(start_ts, end_ts, include_live=(offset == 0))
+
+        total_active_sec += act_sec
+        total_productive_sec += prod_sec
+        total_recreational_sec += rec_sec
+        total_deep_sessions += int(day_ins.get("deep_work_sessions", 0))
+
+        if act_sec >= 60.0:
+            active_days += 1
+            score_sum += int(day_ins.get("focus_score", 0))
+
+        date_label = day_dt.strftime("%a %d")
+        if prod_sec > best_day_prod_sec:
+            best_day_prod_sec = prod_sec
+            best_day_date = date_label
+
         result.append({
-            "date": day_dt.strftime("%a %d"),
-            "active_min": round(data["totals"]["active_sec"] / 60.0, 1),
-            "productive_min": round(data["totals"]["productive_sec"] / 60.0, 1),
-            "recreational_min": round(data["totals"]["recreational_sec"] / 60.0, 1),
+            "date": date_label,
+            "active_min": round(act_sec / 60.0, 1),
+            "productive_min": round(prod_sec / 60.0, 1),
+            "recreational_min": round(rec_sec / 60.0, 1),
+            "focus_pct": int(round((prod_sec / act_sec) * 100.0)) if act_sec > 0 else 0,
+            "focus_score": int(day_ins.get("focus_score", 0)),
         })
 
-    return {"days": result}
+    hourly, peak_info = _compute_hourly_distribution(
+        window_start_dt.timestamp(),
+        now_ts,
+        include_live=True,
+    )
+
+    avg_focus_score = int(round(score_sum / active_days)) if active_days > 0 else 0
+    avg_daily_prod_sec = round(total_productive_sec / active_days, 1) if active_days > 0 else 0.0
+
+    return {
+        "days": result,
+        "hourly": hourly,
+        "summary": {
+            "window_days": days,
+            "active_days": active_days,
+            "total_active_sec": round(total_active_sec, 1),
+            "total_productive_sec": round(total_productive_sec, 1),
+            "total_recreational_sec": round(total_recreational_sec, 1),
+            "avg_daily_productive_sec": avg_daily_prod_sec,
+            "avg_focus_score": avg_focus_score,
+            "best_day_date": best_day_date if best_day_prod_sec >= 60.0 else "None yet",
+            "best_day_productive_sec": round(best_day_prod_sec, 1),
+            "deep_work_sessions": total_deep_sessions,
+            "peak_hour_label": peak_info["peak_hour_label"],
+            "peak_hour_productive_sec": peak_info["peak_hour_productive_sec"],
+            "peak_hour_focus_pct": peak_info["peak_hour_focus_pct"],
+        },
+    }
 
 
 @app.post("/api/pause")
@@ -724,8 +910,47 @@ def api_pause(payload: PausePayload):
 
 @app.get("/api/rules")
 def api_get_rules():
+    rules = get_custom_rules()
+    video_meta: dict[str, dict] = {}
+    cid_rules = rules.get("content_id", {})
+    if cid_rules:
+        conn = get_connection()
+        rows = conn.execute(
+            """
+            SELECT content_id, content_title, content_channel
+            FROM activity_intervals
+            WHERE content_id != '' AND content_title != ''
+            ORDER BY start_ts DESC
+            """
+        ).fetchall()
+        conn.close()
+        for r in rows:
+            key = (r["content_id"] or "").strip().lower()
+            if key and key not in video_meta:
+                video_meta[key] = {
+                    "title": r["content_title"] or "",
+                    "channel": r["content_channel"] or "",
+                }
+
+    type_order = {"app": 0, "domain": 1, "channel": 2, "content_id": 3}
+    items = []
+    for mtype, mapping in rules.items():
+        if not isinstance(mapping, dict):
+            continue
+        for pat, cat in mapping.items():
+            meta = video_meta.get(pat.lower(), {}) if mtype == "content_id" else {}
+            items.append({
+                "match_type": mtype,
+                "pattern": pat,
+                "category": cat,
+                "display_title": meta.get("title", ""),
+                "display_subtitle": meta.get("channel", ""),
+            })
+
+    items.sort(key=lambda x: (type_order.get(x["match_type"], 9), x["pattern"].lower()))
     return {
-        "rules": get_custom_rules(),
+        "rules": rules,
+        "items": items,
         "categories": AVAILABLE_CATEGORIES,
     }
 
@@ -769,13 +994,20 @@ def api_delete_rule(
 
 @app.get("/api/settings")
 def api_get_settings():
-    return load_settings()
+    current = load_settings()
+    return {
+        **current,
+        "available_categories": AVAILABLE_CATEGORIES,
+        "default_productive_categories": DEFAULT_PRODUCTIVE_CATEGORIES,
+    }
 
 
 @app.post("/api/settings")
 def api_update_settings(payload: SettingsPayload):
     current = load_settings()
     updates = payload.model_dump(exclude_none=True)
+    recalculated_rows = 0
+
     if "idle_threshold_sec" in updates:
         updates["idle_threshold_sec"] = max(30, min(3600, int(updates["idle_threshold_sec"])))
     if "daily_recreational_budget_min" in updates:
@@ -786,9 +1018,26 @@ def api_update_settings(payload: SettingsPayload):
         updates["distraction_streak_alert_min"] = max(
             3, min(180, int(updates["distraction_streak_alert_min"]))
         )
+    if "productive_categories" in updates:
+        cleaned_cats = list(
+            dict.fromkeys(str(c).strip() for c in updates["productive_categories"] if str(c).strip())
+        )
+        if not cleaned_cats:
+            raise HTTPException(status_code=400, detail="Select at least one productive category")
+        updates["productive_categories"] = cleaned_cats
+
     current.update(updates)
     save_settings(current)
-    return current
+
+    if "productive_categories" in updates:
+        recalculated_rows = _recalculate_productivity(current["productive_categories"])
+
+    return {
+        **current,
+        "available_categories": AVAILABLE_CATEGORIES,
+        "default_productive_categories": DEFAULT_PRODUCTIVE_CATEGORIES,
+        "recalculated_rows": recalculated_rows,
+    }
 
 
 @app.get("/api/export")

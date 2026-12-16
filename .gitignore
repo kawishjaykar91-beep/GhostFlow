@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# GhostFlow local databases & exports
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+ghostflow_*.csv
+ghostflow_*.json

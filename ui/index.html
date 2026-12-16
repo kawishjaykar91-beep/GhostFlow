@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,489 +9,794 @@
   <script src="https://unpkg.com/lucide@latest"></script>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
-<body class="bg-zinc-950 text-zinc-100 antialiased selection:bg-indigo-500/30">
-  <div class="flex h-screen overflow-hidden">
+<body>
+  <div class="app-shell">
 
-    <aside class="w-60 shrink-0 border-r border-zinc-800/80 bg-zinc-950/95 flex flex-col justify-between p-4">
+    <aside class="rail">
       <div>
-        <div class="flex items-center gap-3 px-2 py-2 mb-6">
-          <div class="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
-            <i data-lucide="ghost" class="w-5 h-5"></i>
+        <div class="brand-mark" id="brand-trigger" title="GhostFlow Telemetry">
+          <div class="brand-icon">
+            <i data-lucide="ghost" class="w-4 h-4"></i>
           </div>
           <div>
-            <h1 class="text-sm font-semibold tracking-wide text-zinc-100">GhostFlow</h1>
-            <p class="text-[11px] text-zinc-500">Activity Intelligence</p>
+            <div class="brand-title">GhostFlow</div>
+            <div id="brand-subtext" class="brand-sub">Telemetry v1</div>
           </div>
         </div>
 
-        <nav class="space-y-1" id="nav-menu">
-          <button data-view="dashboard" class="nav-btn active w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition">
-            <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
-            <span>Overview</span>
+        <nav class="nav-stack" id="nav-menu">
+          <button type="button" data-view="dashboard" class="nav-btn active">
+            <span class="nav-btn-left">
+              <span class="nav-indicator"></span>
+              <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+              <span>Overview</span>
+            </span>
+            <span class="kbd">1</span>
           </button>
-          <button data-view="youtube" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition">
-            <i data-lucide="youtube" class="w-4 h-4"></i>
-            <span>YouTube Intel</span>
+
+          <button type="button" data-view="youtube" class="nav-btn">
+            <span class="nav-btn-left">
+              <span class="nav-indicator"></span>
+              <i data-lucide="youtube" class="w-4 h-4"></i>
+              <span>YouTube Intel</span>
+            </span>
+            <span class="kbd">2</span>
           </button>
-          <button data-view="timeline" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition">
-            <i data-lucide="clock" class="w-4 h-4"></i>
-            <span>Timeline</span>
+
+          <button type="button" data-view="timeline" class="nav-btn">
+            <span class="nav-btn-left">
+              <span class="nav-indicator"></span>
+              <i data-lucide="clock" class="w-4 h-4"></i>
+              <span>Timeline</span>
+            </span>
+            <span class="kbd">3</span>
           </button>
-          <button data-view="analytics" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition">
-            <i data-lucide="bar-chart-3" class="w-4 h-4"></i>
-            <span>Trends</span>
+
+          <button type="button" data-view="analytics" class="nav-btn">
+            <span class="nav-btn-left">
+              <span class="nav-indicator"></span>
+              <i data-lucide="bar-chart-3" class="w-4 h-4"></i>
+              <span>Trends</span>
+            </span>
+            <span class="kbd">4</span>
           </button>
-          <button data-view="settings" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition">
-            <i data-lucide="settings" class="w-4 h-4"></i>
-            <span>Settings</span>
+
+          <button type="button" data-view="settings" class="nav-btn">
+            <span class="nav-btn-left">
+              <span class="nav-indicator"></span>
+              <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+              <span>Settings</span>
+            </span>
+            <span class="kbd">5</span>
           </button>
         </nav>
       </div>
 
-      <div class="space-y-3 pt-4 border-t border-zinc-800/80">
-        <div class="glass-card p-3 rounded-xl space-y-2">
-          <div class="flex items-center justify-between text-xs">
-            <span class="text-zinc-400">Tracker</span>
-            <span id="status-tracker" class="flex items-center gap-1.5 text-emerald-400 font-medium">
-              <span class="w-2 h-2 rounded-full bg-emerald-400 pulse-dot"></span>
+      <div class="space-y-2.5 pt-3 border-t border-[var(--border)]">
+        <div class="telemetry-pod">
+          <div class="telemetry-row">
+            <span>Tracker</span>
+            <span id="status-tracker" class="inline-flex items-center gap-1.5 font-medium text-[var(--focus)]">
+              <span class="status-dot live"></span>
               Active
             </span>
           </div>
-          <div class="flex items-center justify-between text-xs">
-            <span class="text-zinc-400">Extension</span>
-            <span id="status-extension" class="flex items-center gap-1.5 text-zinc-500 font-medium">
-              <span class="w-2 h-2 rounded-full bg-zinc-600"></span>
+          <div class="telemetry-row">
+            <span>Extension</span>
+            <span id="status-extension" class="inline-flex items-center gap-1.5 font-medium text-[var(--text-muted)]">
+              <span class="status-dot" style="background: var(--text-muted)"></span>
               Offline
             </span>
           </div>
+          <div id="phantom-cpm-row" class="telemetry-row hidden pt-1.5 border-t border-[var(--border)]">
+            <span class="text-[var(--accent)] font-semibold">Cadence</span>
+            <span id="phantom-cpm-val" class="font-mono font-semibold text-[var(--accent)]">0 /min</span>
+          </div>
         </div>
 
-        <button id="btn-pause" class="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 transition">
+        <button id="btn-pause" type="button" class="btn w-full">
           <i data-lucide="pause" class="w-3.5 h-3.5"></i>
           <span>Pause Tracking</span>
         </button>
       </div>
     </aside>
 
-    <main class="flex-1 flex flex-col min-w-0 overflow-hidden bg-grid">
-      <header class="h-16 shrink-0 border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md px-6 flex items-center justify-between gap-4">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2.5">
-            <span class="text-[11px] uppercase tracking-wider text-zinc-500 font-semibold">Live</span>
-            <span id="live-category-badge" class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">Waiting</span>
-          </div>
-          <p id="live-activity-text" class="text-sm text-zinc-200 truncate mt-0.5">Detecting foreground activity...</p>
+    <main class="main-area">
+      <header class="topbar">
+        <div class="live-ticker">
+          <span class="status-dot live shrink-0" id="live-dot"></span>
+          <span id="live-category-badge" class="live-pill">Waiting</span>
+          <span id="live-activity-text" class="live-text">Detecting foreground activity...</span>
         </div>
 
-        <div class="flex items-center gap-2 shrink-0">
-          <div class="inline-flex rounded-lg bg-zinc-900 p-1 border border-zinc-800" id="range-selector">
-            <button data-range="today" class="range-btn active px-3 py-1 rounded-md text-xs font-medium transition">Today</button>
-            <button data-range="yesterday" class="range-btn px-3 py-1 rounded-md text-xs font-medium transition">Yesterday</button>
-            <button data-range="week" class="range-btn px-3 py-1 rounded-md text-xs font-medium transition">7 Days</button>
-            <button data-range="month" class="range-btn px-3 py-1 rounded-md text-xs font-medium transition">30 Days</button>
+        <div class="topbar-controls">
+          <div class="seg-group" id="range-selector">
+            <button type="button" data-range="today" class="seg-btn range-btn active">Today</button>
+            <button type="button" data-range="yesterday" class="seg-btn range-btn">Yesterday</button>
+            <button type="button" data-range="week" class="seg-btn range-btn">7D</button>
+            <button type="button" data-range="month" class="seg-btn range-btn">30D</button>
           </div>
 
-          <div class="inline-flex items-center rounded-lg bg-zinc-900 p-1 border border-zinc-800">
-            <button
-              type="button"
-              data-export-scope="activity"
-              data-export-format="csv"
-              title="Export selected range activity as CSV"
-              class="export-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-zinc-300 hover:text-white hover:bg-zinc-800 transition"
-            >
-              <i data-lucide="download" class="w-3.5 h-3.5 text-indigo-400"></i>
-              <span>CSV</span>
-            </button>
-            <button
-              type="button"
-              data-export-scope="activity"
-              data-export-format="json"
-              title="Export selected range activity as JSON"
-              class="export-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-zinc-300 hover:text-white hover:bg-zinc-800 transition"
-            >
-              <span>JSON</span>
-            </button>
-          </div>
+          <button id="btn-sprint" type="button" class="sprint-pill" title="Focus Sprint &amp; Procedural Soundscape">
+            <i data-lucide="timer" class="w-3.5 h-3.5"></i>
+            <span id="sprint-pill-label" class="font-mono">Sprint</span>
+            <span id="sprint-sound-dot" class="w-1.5 h-1.5 rounded-full hidden" style="background: var(--accent);"></span>
+          </button>
+
+          <button id="btn-cmd-palette" type="button" class="cmd-trigger" title="Open Command Palette (Ctrl+K)">
+            <i data-lucide="search" class="w-3.5 h-3.5"></i>
+            <span class="hidden xl:inline">Command</span>
+            <span class="kbd">Ctrl K</span>
+          </button>
+
+          <button id="btn-theme" type="button" class="btn btn-icon" title="Switch Theme (T)">
+            <i data-lucide="sun" class="w-4 h-4"></i>
+          </button>
         </div>
       </header>
 
-      <div class="flex-1 overflow-y-auto p-6 space-y-6">
+      <div class="content-scroll">
+        <div class="section-stack">
 
-        <div id="focus-alert-banner" class="hidden rounded-2xl border px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 transition">
-          <div class="flex items-center gap-3 min-w-0">
-            <div id="focus-alert-icon" class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0">
-              <i data-lucide="shield-alert" class="w-4 h-4"></i>
-            </div>
-            <div class="min-w-0">
-              <p id="focus-alert-title" class="text-xs font-semibold uppercase tracking-wider">Focus Guard Alert</p>
-              <p id="focus-alert-text" class="text-sm text-zinc-200 truncate"></p>
-            </div>
-          </div>
-          <button id="btn-dismiss-alert" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 transition shrink-0">
-            Snooze 10m
-          </button>
-        </div>
-
-        <section id="view-dashboard" class="view-section space-y-6">
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div class="glass-card p-5 rounded-2xl">
-              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
-                <span>Active Time</span>
-                <i data-lucide="activity" class="w-4 h-4 text-indigo-400"></i>
+          <div id="focus-alert-banner" class="alert-strip hidden">
+            <div class="flex items-center gap-3 min-w-0">
+              <i data-lucide="shield-alert" class="w-4 h-4 shrink-0" id="focus-alert-icon"></i>
+              <div class="min-w-0">
+                <div id="focus-alert-title" class="eyebrow">Focus Guard Alert</div>
+                <div id="focus-alert-text" class="text-xs font-medium truncate mt-0.5 text-[var(--text)]"></div>
               </div>
-              <div id="kpi-active" class="text-2xl font-semibold tracking-tight">0m</div>
-              <p id="kpi-idle" class="text-xs text-zinc-500 mt-1">Idle: 0m</p>
             </div>
-
-            <div class="glass-card p-5 rounded-2xl">
-              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
-                <span>Productive</span>
-                <i data-lucide="zap" class="w-4 h-4 text-emerald-400"></i>
-              </div>
-              <div id="kpi-productive" class="text-2xl font-semibold tracking-tight text-emerald-400">0m</div>
-              <p id="kpi-prod-pct" class="text-xs text-zinc-500 mt-1">0% of active time</p>
-            </div>
-
-            <div class="glass-card p-5 rounded-2xl">
-              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
-                <span>Recreational</span>
-                <i data-lucide="gamepad-2" class="w-4 h-4 text-amber-400"></i>
-              </div>
-              <div id="kpi-recreational" class="text-2xl font-semibold tracking-tight text-amber-400">0m</div>
-              <p id="kpi-rec-pct" class="text-xs text-zinc-500 mt-1">0% of active time</p>
-            </div>
-
-            <div class="glass-card p-5 rounded-2xl">
-              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
-                <span>GhostCursor</span>
-                <i data-lucide="mouse-pointer-click" class="w-4 h-4 text-sky-400"></i>
-              </div>
-              <div id="kpi-clicks" class="text-2xl font-semibold tracking-tight">0 clicks</div>
-              <p id="kpi-keys" class="text-xs text-zinc-500 mt-1">0 keypresses</p>
-            </div>
+            <button id="btn-dismiss-alert" type="button" class="btn shrink-0">Snooze 10m</button>
           </div>
 
-          <div id="focus-guard-card" class="glass-card p-5 rounded-2xl space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-2.5">
-                <i data-lucide="shield-check" class="w-4 h-4 text-indigo-400"></i>
-                <h2 class="text-sm font-semibold text-zinc-200">Daily Focus Budget</h2>
-                <span id="fg-status-pill" class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">On Track</span>
-              </div>
-              <div class="flex items-center gap-3 text-xs">
-                <span id="fg-usage-label" class="text-zinc-300 font-medium tabular-nums">0m / 45m used</span>
-                <button id="btn-fg-settings" type="button" class="text-indigo-400 hover:text-indigo-300 font-medium transition">Adjust</button>
-              </div>
-            </div>
-
-            <div class="h-2.5 w-full bg-zinc-900 rounded-full overflow-hidden border border-zinc-800/80">
-              <div id="fg-progress-bar" class="h-full rounded-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
-            </div>
-
-            <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
-              <span id="fg-message">Loading daily focus budget...</span>
-              <div class="flex flex-wrap items-center gap-4">
-                <span id="fg-streak-text" class="tabular-nums">Off-task streak: 0m / 15m</span>
-                <span id="fg-top-distraction" class="text-zinc-500">Top leisure: None yet</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div class="glass-card p-5 rounded-2xl">
-              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
-                <span>Peak Focus Hour</span>
-                <i data-lucide="sparkles" class="w-4 h-4 text-violet-400"></i>
-              </div>
-              <div id="insight-peak-hour" class="text-xl font-semibold tracking-tight text-zinc-100">Not enough data</div>
-              <p id="insight-peak-meta" class="text-xs text-zinc-500 mt-1">Need at least 1m of focused work</p>
-            </div>
-
-            <div class="glass-card p-5 rounded-2xl">
-              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
-                <span>Longest Deep Work Streak</span>
-                <i data-lucide="flame" class="w-4 h-4 text-emerald-400"></i>
-              </div>
-              <div id="insight-longest-streak" class="text-xl font-semibold tracking-tight text-emerald-400">0m</div>
-              <p id="insight-streak-meta" class="text-xs text-zinc-500 mt-1">No focus streak recorded yet</p>
-            </div>
-
-            <div class="glass-card p-5 rounded-2xl">
-              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
-                <span>Focus Score & Sessions</span>
-                <i data-lucide="award" class="w-4 h-4 text-sky-400"></i>
-              </div>
-              <div class="flex items-baseline gap-2">
-                <span id="insight-focus-score" class="text-xl font-semibold tracking-tight text-sky-400">0 / 100</span>
-                <span id="insight-live-streak" class="text-xs text-emerald-400 hidden"></span>
-              </div>
-              <p id="insight-sessions-meta" class="text-xs text-zinc-500 mt-1">0 deep work sessions (15m+)</p>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div class="glass-card p-5 rounded-2xl lg:col-span-1 flex flex-col">
-              <h2 class="text-sm font-semibold text-zinc-200 mb-4">Category Breakdown</h2>
-              <div class="relative h-56 flex items-center justify-center">
-                <canvas id="chart-categories"></canvas>
-              </div>
-              <div id="category-legend" class="mt-4 space-y-2 text-xs"></div>
-            </div>
-
-            <div class="glass-card p-5 rounded-2xl lg:col-span-1">
-              <h2 class="text-sm font-semibold text-zinc-200 mb-4">Top Applications</h2>
-              <div id="list-apps" class="space-y-3"></div>
-            </div>
-
-            <div class="glass-card p-5 rounded-2xl lg:col-span-1">
-              <h2 class="text-sm font-semibold text-zinc-200 mb-4">Top Websites</h2>
-              <div id="list-websites" class="space-y-3"></div>
-            </div>
-          </div>
-        </section>
-
-        <section id="view-youtube" class="view-section hidden space-y-6">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 class="text-lg font-semibold">YouTube Content Intelligence</h2>
-              <p class="text-xs text-zinc-400">Tracks actual foreground playback across browsers and classifies learning, exploration, tech, and entertainment.</p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                data-export-scope="youtube"
-                data-export-format="csv"
-                class="export-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 transition"
-              >
-                <i data-lucide="download" class="w-3.5 h-3.5 text-indigo-400"></i>
-                <span>Export CSV</span>
-              </button>
-              <button
-                type="button"
-                data-export-scope="youtube"
-                data-export-format="json"
-                class="export-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 transition"
-              >
-                <span>Export JSON</span>
-              </button>
-              <div id="yt-total-watch" class="text-sm font-medium text-indigo-300 bg-indigo-500/10 border border-indigo-500/30 px-3 py-1.5 rounded-lg">
-                0m watched
-              </div>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div class="glass-card p-5 rounded-2xl">
-              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
-                <span>Total Watch Time</span>
-                <i data-lucide="play-circle" class="w-4 h-4 text-indigo-400"></i>
-              </div>
-              <div id="yt-kpi-total" class="text-2xl font-semibold tracking-tight">0m</div>
-              <p id="yt-kpi-count" class="text-xs text-zinc-500 mt-1">0 videos watched</p>
-            </div>
-
-            <div class="glass-card p-5 rounded-2xl">
-              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
-                <span>Learning & Productive</span>
-                <i data-lucide="graduation-cap" class="w-4 h-4 text-emerald-400"></i>
-              </div>
-              <div id="yt-kpi-prod" class="text-2xl font-semibold tracking-tight text-emerald-400">0m</div>
-              <p id="yt-kpi-prod-pct" class="text-xs text-zinc-500 mt-1">0% of YouTube time</p>
-            </div>
-
-            <div class="glass-card p-5 rounded-2xl">
-              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
-                <span>Entertainment & Leisure</span>
-                <i data-lucide="tv" class="w-4 h-4 text-amber-400"></i>
-              </div>
-              <div id="yt-kpi-rec" class="text-2xl font-semibold tracking-tight text-amber-400">0m</div>
-              <p id="yt-kpi-rec-pct" class="text-xs text-zinc-500 mt-1">0% of YouTube time</p>
-            </div>
-
-            <div class="glass-card p-5 rounded-2xl">
-              <div class="flex items-center justify-between text-zinc-400 text-xs mb-2">
-                <span>Long-Form vs Shorts</span>
-                <i data-lucide="film" class="w-4 h-4 text-sky-400"></i>
-              </div>
-              <div id="yt-kpi-longform" class="text-2xl font-semibold tracking-tight">0m</div>
-              <p id="yt-kpi-shorts" class="text-xs text-zinc-500 mt-1">Shorts: 0m (0)</p>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div class="glass-card p-5 rounded-2xl flex flex-col">
-              <h3 class="text-sm font-semibold text-zinc-200 mb-4">YouTube Category Breakdown</h3>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center flex-1">
-                <div class="relative h-52 flex items-center justify-center">
-                  <canvas id="chart-yt-categories"></canvas>
+          <!-- OVERVIEW -->
+          <section id="view-dashboard" class="view-section space-y-4">
+            <div class="ledger-grid grid-cols-1 lg:grid-cols-12">
+              <div class="ledger-cell lg:col-span-7 flex flex-col justify-between gap-4">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div class="eyebrow">Active Telemetry</div>
+                    <div class="flex items-baseline gap-3 mt-1.5">
+                      <div id="kpi-active" class="metric-xl">0m</div>
+                      <span id="kpi-idle" class="font-mono text-xs text-[var(--text-muted)]">Idle 0m</span>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <button
+                      id="btn-export-receipt"
+                      type="button"
+                      class="btn btn-primary"
+                      title="Render &amp; download a high-DPI Focus Telemetry Receipt PNG"
+                    >
+                      <i data-lucide="image" class="w-3.5 h-3.5"></i>
+                      <span>Receipt PNG</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-export-scope="activity"
+                      data-export-format="csv"
+                      class="btn export-btn"
+                      title="Export active range as CSV"
+                    >
+                      <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                      <span>CSV</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-export-scope="activity"
+                      data-export-format="json"
+                      class="btn export-btn"
+                      title="Export active range as JSON"
+                    >
+                      <span>JSON</span>
+                    </button>
+                  </div>
                 </div>
-                <div id="yt-category-legend" class="space-y-2 text-xs"></div>
+
+                <div class="space-y-2">
+                  <div class="ratio-track" title="Productive / Leisure / Idle ratio">
+                    <div id="ratio-prod" class="ratio-seg" style="width: 0%; background: var(--focus);"></div>
+                    <div id="ratio-rec" class="ratio-seg" style="width: 0%; background: var(--leisure);"></div>
+                    <div id="ratio-idle" class="ratio-seg" style="width: 0%; background: var(--idle);"></div>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                    <div>
+                      <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                        <span class="w-2 h-2 rounded-full" style="background: var(--focus);"></span>
+                        <span>Productive</span>
+                      </div>
+                      <div class="flex items-baseline gap-2 mt-0.5">
+                        <span id="kpi-productive" class="font-mono text-base font-semibold text-[var(--focus)]">0m</span>
+                        <span id="kpi-prod-pct" class="font-mono text-[11px] text-[var(--text-muted)]">0%</span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                        <span class="w-2 h-2 rounded-full" style="background: var(--leisure);"></span>
+                        <span>Recreational</span>
+                      </div>
+                      <div class="flex items-baseline gap-2 mt-0.5">
+                        <span id="kpi-recreational" class="font-mono text-base font-semibold text-[var(--leisure)]">0m</span>
+                        <span id="kpi-rec-pct" class="font-mono text-[11px] text-[var(--text-muted)]">0%</span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                        <i data-lucide="mouse-pointer-click" class="w-3 h-3 text-[var(--accent)]"></i>
+                        <span>GhostCursor</span>
+                      </div>
+                      <div class="flex items-baseline gap-2 mt-0.5">
+                        <span id="kpi-clicks" class="font-mono text-base font-semibold text-[var(--text)]">0</span>
+                        <span id="kpi-keys" class="font-mono text-[11px] text-[var(--text-muted)]">0 keys</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ledger-cell lg:col-span-5 flex flex-col justify-between gap-4">
+                <div class="flex items-center gap-4">
+                  <div class="score-ring-wrap">
+                    <svg width="82" height="82" viewBox="0 0 82 82">
+                      <circle class="score-ring-bg" cx="41" cy="41" r="34"></circle>
+                      <circle
+                        id="score-ring-circle"
+                        class="score-ring-fg"
+                        cx="41"
+                        cy="41"
+                        r="34"
+                        stroke-dasharray="213.63"
+                        stroke-dashoffset="213.63"
+                      ></circle>
+                    </svg>
+                    <div class="score-ring-label">
+                      <span id="insight-focus-score" class="font-mono text-lg font-bold leading-none">0</span>
+                      <span class="text-[9px] uppercase tracking-wider text-[var(--text-muted)] mt-0.5">Score</span>
+                    </div>
+                  </div>
+
+                  <div class="min-w-0 flex-1 space-y-1">
+                    <div class="flex items-center gap-2">
+                      <span class="eyebrow">Focus Index</span>
+                      <span id="insight-live-streak" class="tag-pill tag-focus hidden"></span>
+                    </div>
+                    <div id="insight-sessions-meta" class="text-sm font-semibold text-[var(--text)]">0 deep work sessions (15m+)</div>
+                    <div class="text-xs text-[var(--text-muted)]">Weighted by productive ratio &amp; uninterrupted streaks.</div>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3 pt-3 border-t border-[var(--border)]">
+                  <div class="min-w-0">
+                    <div class="eyebrow">Peak Focus Hour</div>
+                    <div id="insight-peak-hour" class="font-mono text-sm font-semibold mt-1 truncate">Not enough data</div>
+                    <div id="insight-peak-meta" class="text-[11px] text-[var(--text-muted)] truncate mt-0.5">Need 1m+ focused</div>
+                  </div>
+
+                  <div class="min-w-0">
+                    <div class="eyebrow">Longest Streak</div>
+                    <div id="insight-longest-streak" class="font-mono text-sm font-semibold text-[var(--focus)] mt-1">0m</div>
+                    <div id="insight-streak-meta" class="text-[11px] text-[var(--text-muted)] truncate mt-0.5">No streak yet</div>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div class="glass-card p-5 rounded-2xl">
-              <h3 class="text-sm font-semibold text-zinc-200 mb-4">Top Channels</h3>
-              <div id="list-yt-channels" class="space-y-3"></div>
-            </div>
-          </div>
+            <!-- SCRUBBABLE DAY RIBBON -->
+            <div class="panel panel-pad">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div class="flex items-center gap-2.5">
+                  <span class="text-sm font-semibold">Activity Ribbon</span>
+                  <span id="ribbon-count" class="tag-pill font-mono">0 slices</span>
+                </div>
+                <span class="text-xs text-[var(--text-muted)]">Hover a block to inspect &middot; Click any block to jump into Timeline</span>
+              </div>
 
-          <div class="glass-card rounded-2xl overflow-hidden">
-            <div class="px-5 py-4 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-3">
-              <h3 class="text-sm font-semibold text-zinc-200">Watched Videos</h3>
+              <div class="day-ribbon-wrap">
+                <div id="day-ribbon" class="day-ribbon"></div>
+                <div id="ribbon-inspector" class="ribbon-inspector">
+                  <span class="text-[var(--text-muted)]">Move across the ribbon to scrub chronological activity slices.</span>
+                  <span class="font-mono text-[11px] text-[var(--text-muted)]">Chronological &rarr;</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- DAILY FOCUS BUDGET -->
+            <div id="focus-guard-card" class="panel panel-pad space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5">
+                  <i data-lucide="shield-check" class="w-4 h-4 text-[var(--accent)]"></i>
+                  <span class="text-sm font-semibold">Daily Leisure Budget</span>
+                  <span id="fg-status-pill" class="tag-pill tag-focus">On Track</span>
+                </div>
+                <div class="flex items-center gap-3 text-xs">
+                  <span id="fg-usage-label" class="font-mono font-medium">0m / 45m used</span>
+                  <button id="btn-fg-settings" type="button" class="text-[var(--accent)] font-semibold hover:underline">Adjust</button>
+                </div>
+              </div>
+
+              <div class="ratio-track">
+                <div id="fg-progress-bar" class="ratio-seg" style="width: 0%; background: var(--focus);"></div>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                <span id="fg-message">Loading daily focus budget...</span>
+                <div class="flex flex-wrap items-center gap-4">
+                  <span id="fg-streak-text" class="font-mono">Off-task streak: 0m / 15m</span>
+                  <span id="fg-top-distraction" class="text-[var(--text-muted)]">Top leisure: None yet</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- BREAKDOWN ROW -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div class="panel panel-pad lg:col-span-4 flex flex-col">
+                <div class="flex items-center justify-between mb-4">
+                  <h2 class="text-sm font-semibold">Categories</h2>
+                  <span class="text-[11px] text-[var(--text-muted)]">Click to filter</span>
+                </div>
+                <div class="relative h-48 flex items-center justify-center">
+                  <canvas id="chart-categories"></canvas>
+                </div>
+                <div id="category-legend" class="mt-4 space-y-1 text-xs"></div>
+              </div>
+
+              <div class="panel panel-pad lg:col-span-4">
+                <div class="flex items-center justify-between mb-4">
+                  <h2 class="text-sm font-semibold">Top Applications</h2>
+                  <span class="text-[11px] text-[var(--text-muted)]">Click to inspect</span>
+                </div>
+                <div id="list-apps" class="space-y-1"></div>
+              </div>
+
+              <div class="panel panel-pad lg:col-span-4">
+                <div class="flex items-center justify-between mb-4">
+                  <h2 class="text-sm font-semibold">Top Websites</h2>
+                  <span class="text-[11px] text-[var(--text-muted)]">Click to inspect</span>
+                </div>
+                <div id="list-websites" class="space-y-1"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- YOUTUBE INTEL -->
+          <section id="view-youtube" class="view-section hidden space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 class="text-lg font-bold tracking-tight">YouTube Content Intelligence</h2>
+                <p class="text-xs text-[var(--text-muted)] mt-0.5">Tracks foreground playback across browsers &amp; PWAs, classifying channels and videos automatically.</p>
+              </div>
               <div class="flex flex-wrap items-center gap-2">
-                <select id="yt-cat-filter" class="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500">
+                <button type="button" data-export-scope="youtube" data-export-format="csv" class="btn export-btn">
+                  <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                  <span>Export CSV</span>
+                </button>
+                <button type="button" data-export-scope="youtube" data-export-format="json" class="btn export-btn">
+                  <span>Export JSON</span>
+                </button>
+                <span id="yt-total-watch" class="tag-pill tag-accent font-mono">0m watched</span>
+              </div>
+            </div>
+
+            <div class="ledger-grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
+              <div class="ledger-cell">
+                <div class="eyebrow">Total Watch Time</div>
+                <div id="yt-kpi-total" class="metric-lg mt-1.5">0m</div>
+                <div id="yt-kpi-count" class="text-xs text-[var(--text-muted)] mt-1">0 videos watched</div>
+              </div>
+
+              <div class="ledger-cell">
+                <div class="eyebrow">Learning &amp; Productive</div>
+                <div id="yt-kpi-prod" class="metric-lg text-[var(--focus)] mt-1.5">0m</div>
+                <div id="yt-kpi-prod-pct" class="text-xs text-[var(--text-muted)] mt-1">0% of YouTube time</div>
+              </div>
+
+              <div class="ledger-cell">
+                <div class="eyebrow">Entertainment &amp; Leisure</div>
+                <div id="yt-kpi-rec" class="metric-lg text-[var(--leisure)] mt-1.5">0m</div>
+                <div id="yt-kpi-rec-pct" class="text-xs text-[var(--text-muted)] mt-1">0% of YouTube time</div>
+              </div>
+
+              <div class="ledger-cell">
+                <div class="eyebrow">Long-Form vs Shorts</div>
+                <div id="yt-kpi-longform" class="metric-lg mt-1.5">0m</div>
+                <div id="yt-kpi-shorts" class="text-xs text-[var(--text-muted)] mt-1">Shorts: 0m (0)</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div class="panel panel-pad flex flex-col">
+                <h3 class="text-sm font-semibold mb-4">YouTube Category Split</h3>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center flex-1">
+                  <div class="relative h-48 flex items-center justify-center">
+                    <canvas id="chart-yt-categories"></canvas>
+                  </div>
+                  <div id="yt-category-legend" class="space-y-2 text-xs"></div>
+                </div>
+              </div>
+
+              <div class="panel panel-pad">
+                <div class="flex items-center justify-between mb-4">
+                  <h3 class="text-sm font-semibold">Top Channels</h3>
+                  <span class="text-[11px] text-[var(--text-muted)]">Override per channel</span>
+                </div>
+                <div id="list-yt-channels" class="space-y-3"></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h3 class="text-sm font-semibold">Watched Videos</h3>
+                <div class="flex flex-wrap items-center gap-2">
+                  <select id="yt-cat-filter" class="gf-select">
+                    <option value="all">All Categories</option>
+                  </select>
+                  <input id="yt-search" type="text" placeholder="Search video or channel..." class="gf-input w-56" />
+                </div>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="gf-table">
+                  <thead>
+                    <tr>
+                      <th>Video</th>
+                      <th>Channel</th>
+                      <th>Category</th>
+                      <th class="text-right">Watch Time</th>
+                    </tr>
+                  </thead>
+                  <tbody id="table-youtube"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- TIMELINE -->
+          <section id="view-timeline" class="view-section hidden space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 class="text-lg font-bold tracking-tight">Activity Timeline</h2>
+                <p class="text-xs text-[var(--text-muted)] mt-0.5">Non-overlapping chronological ledger with inline category overrides.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span id="timeline-filter-chip" class="tag-pill tag-accent hidden">
+                  <span id="timeline-filter-text"></span>
+                  <button id="btn-clear-timeline-filter" type="button" class="ml-1 font-bold hover:opacity-75">&times;</button>
+                </span>
+                <select id="timeline-cat-filter" class="gf-select">
                   <option value="all">All Categories</option>
                 </select>
-                <input id="yt-search" type="text" placeholder="Search video or channel..." class="w-56 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-indigo-500" />
+                <input id="timeline-search" type="text" placeholder="Filter app, site, title, category..." class="gf-input w-64" />
               </div>
             </div>
-            <table class="w-full text-left text-sm">
-              <thead class="border-b border-zinc-800/80 text-xs uppercase text-zinc-500 bg-zinc-900/40">
-                <tr>
-                  <th class="px-5 py-3">Video</th>
-                  <th class="px-5 py-3">Channel</th>
-                  <th class="px-5 py-3">Category</th>
-                  <th class="px-5 py-3 text-right">Watch Time</th>
-                </tr>
-              </thead>
-              <tbody id="table-youtube" class="divide-y divide-zinc-800/60"></tbody>
-            </table>
-          </div>
-        </section>
 
-        <section id="view-timeline" class="view-section hidden space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="panel">
+              <div class="overflow-x-auto">
+                <table class="gf-table">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Activity</th>
+                      <th>Category</th>
+                      <th class="text-right">Interaction</th>
+                      <th class="text-right">Duration</th>
+                    </tr>
+                  </thead>
+                  <tbody id="table-timeline"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- TRENDS -->
+          <section id="view-analytics" class="view-section hidden space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 id="trends-heading" class="text-lg font-bold tracking-tight">Productivity Trends</h2>
+                <p class="text-xs text-[var(--text-muted)] mt-0.5">Multi-day focus comparison and 24-hour energy distribution.</p>
+              </div>
+              <div class="seg-group" id="trend-days-selector">
+                <button type="button" data-days="7" class="seg-btn trend-days-btn active">7 Days</button>
+                <button type="button" data-days="14" class="seg-btn trend-days-btn">14 Days</button>
+                <button type="button" data-days="30" class="seg-btn trend-days-btn">30 Days</button>
+              </div>
+            </div>
+
+            <div class="ledger-grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
+              <div class="ledger-cell">
+                <div class="eyebrow">Total Focus Time</div>
+                <div id="trend-kpi-prod" class="metric-lg text-[var(--focus)] mt-1.5">0m</div>
+                <div id="trend-kpi-prod-meta" class="text-xs text-[var(--text-muted)] mt-1">Avg 0m / active day</div>
+              </div>
+
+              <div class="ledger-cell">
+                <div class="eyebrow">Avg Focus Score</div>
+                <div id="trend-kpi-score" class="metric-lg mt-1.5">0 / 100</div>
+                <div id="trend-kpi-score-meta" class="text-xs text-[var(--text-muted)] mt-1">0 deep work sessions (15m+)</div>
+              </div>
+
+              <div class="ledger-cell">
+                <div class="eyebrow">Best Focus Day</div>
+                <div id="trend-kpi-best-day" class="metric-lg mt-1.5">None yet</div>
+                <div id="trend-kpi-best-meta" class="text-xs text-[var(--text-muted)] mt-1">0m focused</div>
+              </div>
+
+              <div class="ledger-cell">
+                <div class="eyebrow">Peak Focus Hour</div>
+                <div id="trend-kpi-peak-hour" class="metric-lg text-[var(--accent)] mt-1.5">Not enough data</div>
+                <div id="trend-kpi-peak-meta" class="text-xs text-[var(--text-muted)] mt-1">Need at least 1m focused</div>
+              </div>
+            </div>
+
+            <div class="panel panel-pad">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h3 class="text-sm font-semibold">Daily Productive vs Recreational</h3>
+                <span id="trend-daily-subtitle" class="font-mono text-xs text-[var(--text-muted)]">Last 7 days (minutes)</span>
+              </div>
+              <div class="h-72">
+                <canvas id="chart-trends"></canvas>
+              </div>
+            </div>
+
+            <div class="panel panel-pad">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <h3 class="text-sm font-semibold">24-Hour Focus Distribution</h3>
+                <span id="trend-hourly-peak-badge" class="tag-pill tag-accent font-mono">Peak: Not enough data</span>
+              </div>
+              <p class="text-xs text-[var(--text-muted)] mb-4">Aggregated productive vs recreational minutes logged by hour of day.</p>
+              <div class="h-64">
+                <canvas id="chart-trends-hourly"></canvas>
+              </div>
+            </div>
+          </section>
+
+          <!-- SETTINGS -->
+          <section id="view-settings" class="view-section hidden max-w-4xl space-y-5">
             <div>
-              <h2 class="text-lg font-semibold">Activity Timeline</h2>
-              <p class="text-xs text-zinc-400">Non-overlapping chronological activity slices with one-click category overrides.</p>
-            </div>
-            <input id="timeline-search" type="text" placeholder="Filter app, site, title, or category..." class="w-72 px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-indigo-500" />
-          </div>
-
-          <div class="glass-card rounded-2xl overflow-hidden">
-            <table class="w-full text-left text-sm">
-              <thead class="border-b border-zinc-800/80 text-xs uppercase text-zinc-500 bg-zinc-900/40">
-                <tr>
-                  <th class="px-5 py-3">Time</th>
-                  <th class="px-5 py-3">Activity</th>
-                  <th class="px-5 py-3">Category</th>
-                  <th class="px-5 py-3 text-right">Interaction</th>
-                  <th class="px-5 py-3 text-right">Duration</th>
-                </tr>
-              </thead>
-              <tbody id="table-timeline" class="divide-y divide-zinc-800/60"></tbody>
-            </table>
-          </div>
-        </section>
-
-        <section id="view-analytics" class="view-section hidden space-y-4">
-          <div>
-            <h2 class="text-lg font-semibold">7-Day Productivity Trends</h2>
-            <p class="text-xs text-zinc-400">Daily comparison of productive vs recreational computer time (minutes).</p>
-          </div>
-          <div class="glass-card p-6 rounded-2xl">
-            <div class="h-80">
-              <canvas id="chart-trends"></canvas>
-            </div>
-          </div>
-        </section>
-
-        <section id="view-settings" class="view-section hidden max-w-2xl space-y-6">
-          <div>
-            <h2 class="text-lg font-semibold">Settings & Privacy</h2>
-            <p class="text-xs text-zinc-400">All data stays locally on your PC in SQLite. Keystrokes are never recorded.</p>
-          </div>
-
-          <div class="glass-card p-6 rounded-2xl space-y-5">
-            <div class="flex items-center justify-between gap-4">
-              <div>
-                <p class="text-sm font-medium">Idle Detection Threshold (seconds)</p>
-                <p class="text-xs text-zinc-500">Mark as idle after no mouse or keyboard input.</p>
-              </div>
-              <input id="set-idle" type="number" min="30" max="3600" class="w-28 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-sm text-right" />
+              <h2 class="text-lg font-bold tracking-tight">Settings &amp; Rules</h2>
+              <p class="text-xs text-[var(--text-muted)] mt-0.5">100% local SQLite storage on your PC. Typed keystrokes are never logged.</p>
             </div>
 
-            <div class="flex items-center justify-between gap-4 pt-4 border-t border-zinc-800/80">
-              <div>
-                <p class="text-sm font-medium">GhostCursor Interaction Counting</p>
-                <p class="text-xs text-zinc-500">Count clicks and keypress volume without storing typed text.</p>
-              </div>
-              <input id="set-cursor" type="checkbox" class="w-4 h-4 accent-indigo-500" />
-            </div>
-
-            <div class="flex items-center justify-between gap-4 pt-4 border-t border-zinc-800/80">
-              <div>
-                <p class="text-sm font-medium">Track Private / Incognito Windows</p>
-                <p class="text-xs text-zinc-500">Excluded by default for privacy.</p>
-              </div>
-              <input id="set-incognito" type="checkbox" class="w-4 h-4 accent-indigo-500" />
-            </div>
-
-            <div class="pt-4 border-t border-zinc-800/80 space-y-4">
-              <div>
-                <h3 class="text-xs font-semibold uppercase tracking-wider text-indigo-400">Focus Budget & Distraction Guard</h3>
-              </div>
-
+            <div class="panel panel-pad space-y-5">
               <div class="flex items-center justify-between gap-4">
                 <div>
-                  <p class="text-sm font-medium">Enable Focus Guard Alerts</p>
-                  <p class="text-xs text-zinc-500">Show budget progress and gentle alerts when you drift off-task.</p>
+                  <div class="text-sm font-semibold">Idle Detection Threshold (seconds)</div>
+                  <div class="text-xs text-[var(--text-muted)]">Mark activity as idle after no mouse or keyboard input.</div>
                 </div>
-                <input id="set-guard-enabled" type="checkbox" class="w-4 h-4 accent-indigo-500" />
+                <input id="set-idle" type="number" min="30" max="3600" class="gf-input font-mono w-24 text-right" />
               </div>
 
-              <div class="flex items-center justify-between gap-4">
+              <div class="flex items-center justify-between gap-4 pt-4 border-t border-[var(--border)]">
                 <div>
-                  <p class="text-sm font-medium">Daily Leisure Budget (minutes)</p>
-                  <p class="text-xs text-zinc-500">Target limit for recreational & entertainment time per day.</p>
+                  <div class="text-sm font-semibold">GhostCursor Interaction Counting</div>
+                  <div class="text-xs text-[var(--text-muted)]">Count mouse clicks &amp; keypress volume without capturing typed characters.</div>
                 </div>
-                <input id="set-budget-min" type="number" min="5" max="720" class="w-28 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-sm text-right" />
+                <label class="gf-switch">
+                  <input id="set-cursor" type="checkbox" />
+                  <span class="gf-slider"></span>
+                </label>
               </div>
 
-              <div class="flex items-center justify-between gap-4">
+              <div class="flex items-center justify-between gap-4 pt-4 border-t border-[var(--border)]">
                 <div>
-                  <p class="text-sm font-medium">Off-Task Streak Alert (minutes)</p>
-                  <p class="text-xs text-zinc-500">Alert after staying continuously in recreational apps or videos.</p>
+                  <div class="text-sm font-semibold">Track Private / Incognito Windows</div>
+                  <div class="text-xs text-[var(--text-muted)]">Excluded by default for privacy.</div>
                 </div>
-                <input id="set-streak-min" type="number" min="3" max="180" class="w-28 px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-sm text-right" />
+                <label class="gf-switch">
+                  <input id="set-incognito" type="checkbox" />
+                  <span class="gf-slider"></span>
+                </label>
+              </div>
+
+              <div class="pt-4 border-t border-[var(--border)] space-y-4">
+                <div class="eyebrow text-[var(--accent)]">Focus Budget &amp; Distraction Guard</div>
+
+                <div class="flex items-center justify-between gap-4">
+                  <div>
+                    <div class="text-sm font-semibold">Enable Focus Guard Alerts</div>
+                    <div class="text-xs text-[var(--text-muted)]">Show budget progress and gentle alerts when drifting off-task.</div>
+                  </div>
+                  <label class="gf-switch">
+                    <input id="set-guard-enabled" type="checkbox" />
+                    <span class="gf-slider"></span>
+                  </label>
+                </div>
+
+                <div class="flex items-center justify-between gap-4">
+                  <div>
+                    <div class="text-sm font-semibold">Daily Leisure Budget (minutes)</div>
+                    <div class="text-xs text-[var(--text-muted)]">Target limit for recreational &amp; entertainment time per day.</div>
+                  </div>
+                  <input id="set-budget-min" type="number" min="5" max="720" class="gf-input font-mono w-24 text-right" />
+                </div>
+
+                <div class="flex items-center justify-between gap-4">
+                  <div>
+                    <div class="text-sm font-semibold">Off-Task Streak Alert (minutes)</div>
+                    <div class="text-xs text-[var(--text-muted)]">Alert after staying continuously in recreational apps or videos.</div>
+                  </div>
+                  <input id="set-streak-min" type="number" min="3" max="180" class="gf-input font-mono w-24 text-right" />
+                </div>
+              </div>
+
+              <div class="pt-4 border-t border-[var(--border)] flex items-center justify-between">
+                <button id="btn-save-settings" type="button" class="btn btn-primary">Save Settings</button>
+                <span id="settings-msg" class="text-xs font-medium text-[var(--focus)] hidden">Saved</span>
               </div>
             </div>
 
-            <div class="pt-4 border-t border-zinc-800/80 flex items-center justify-between">
-              <button id="btn-save-settings" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition">
-                Save Settings
-              </button>
-              <span id="settings-msg" class="text-xs text-emerald-400 hidden">Saved</span>
-            </div>
-          </div>
+            <div class="panel panel-pad space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="text-sm font-semibold">Productive Categories</h3>
+                  <p class="text-xs text-[var(--text-muted)]">Toggle which categories count toward Focus Score vs. your Daily Leisure Budget.</p>
+                </div>
+                <span id="prod-cats-count" class="tag-pill tag-focus font-mono">0 productive</span>
+              </div>
 
-          <div class="glass-card p-6 rounded-2xl space-y-4">
-            <h3 class="text-sm font-semibold">Data Management & Backups</h3>
-            <p class="text-xs text-zinc-500">Download full all-time exports or wipe local activity history.</p>
-            <div class="flex flex-wrap gap-2.5">
-              <a href="/api/export?format=csv&range=all&scope=activity" class="px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 transition">
-                Activity CSV (All Time)
-              </a>
-              <a href="/api/export?format=json&range=all&scope=activity" class="px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 transition">
-                Activity JSON (All Time)
-              </a>
-              <a href="/api/export?format=csv&range=all&scope=youtube" class="px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 transition">
-                YouTube CSV (All Time)
-              </a>
-              <a href="/api/export?format=json&range=all&scope=youtube" class="px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 transition">
-                YouTube JSON (All Time)
-              </a>
-            </div>
-            <div class="pt-2">
-              <button id="btn-clear-data" class="px-4 py-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-xs font-medium text-red-400 transition">
-                Clear All Activity Data
-              </button>
-            </div>
-          </div>
-        </section>
+              <div id="productive-cats-grid" class="flex flex-wrap gap-2"></div>
 
+              <div class="pt-3 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+                <button id="btn-reset-prod-cats" type="button" class="btn">Reset Defaults</button>
+                <button id="btn-save-prod-cats" type="button" class="btn btn-focus">Apply &amp; Recalculate History</button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="p-5 border-b border-[var(--border)] space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 class="text-sm font-semibold">Custom Category Rules</h3>
+                    <p class="text-xs text-[var(--text-muted)]">Priority: Video &rarr; Channel &rarr; Website &rarr; App. Changes update history retroactively.</p>
+                  </div>
+                  <span id="rules-count-badge" class="tag-pill tag-accent font-mono">0 rules</span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <select id="new-rule-type" class="gf-select sm:col-span-3">
+                    <option value="app">App Name</option>
+                    <option value="domain">Website Domain</option>
+                    <option value="channel">YouTube Channel</option>
+                    <option value="content_id">YouTube Video ID</option>
+                  </select>
+                  <input id="new-rule-pattern" type="text" placeholder="e.g. code.exe or Unity.exe" class="gf-input sm:col-span-4" />
+                  <select id="new-rule-category" class="gf-select sm:col-span-3"></select>
+                  <button id="btn-add-rule" type="button" class="btn btn-primary sm:col-span-2">Add Rule</button>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <select id="rules-type-filter" class="gf-select">
+                    <option value="all">All Rule Types</option>
+                    <option value="app">Apps</option>
+                    <option value="domain">Websites</option>
+                    <option value="channel">YouTube Channels</option>
+                    <option value="content_id">YouTube Videos</option>
+                  </select>
+                  <input id="rules-search" type="text" placeholder="Filter saved rules..." class="gf-input w-60" />
+                </div>
+              </div>
+
+              <div class="overflow-x-auto">
+                <table class="gf-table">
+                  <thead>
+                    <tr>
+                      <th>Type</th>
+                      <th>Target</th>
+                      <th>Category</th>
+                      <th class="text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="table-rules"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel panel-pad space-y-4">
+              <div>
+                <h3 class="text-sm font-semibold">Data Management &amp; Backups</h3>
+                <p class="text-xs text-[var(--text-muted)]">Download full all-time exports or wipe local activity history.</p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <a href="/api/export?format=csv&range=all&scope=activity" class="btn">Activity CSV (All Time)</a>
+                <a href="/api/export?format=json&range=all&scope=activity" class="btn">Activity JSON (All Time)</a>
+                <a href="/api/export?format=csv&range=all&scope=youtube" class="btn">YouTube CSV (All Time)</a>
+                <a href="/api/export?format=json&range=all&scope=youtube" class="btn">YouTube JSON (All Time)</a>
+              </div>
+              <div class="pt-2 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
+                <button id="btn-clear-data" type="button" class="btn btn-danger">Clear All Activity Data</button>
+                <span id="phantom-hint" class="font-mono text-[11px] text-[var(--text-muted)]">
+                  Field note: tapping the ghost 5&times; (or typing its name) overclocks the instrument.
+                </span>
+              </div>
+            </div>
+          </section>
+
+        </div>
       </div>
     </main>
+  </div>
+
+  <!-- FOCUS SPRINT & PROCEDURAL SOUNDSCAPE POPOVER -->
+  <div id="sprint-popover" class="sprint-popover hidden">
+    <div class="flex items-center justify-between mb-3">
+      <div>
+        <div class="eyebrow">Focus Sprint</div>
+        <div id="sprint-status-text" class="text-xs font-medium text-[var(--text-secondary)] mt-0.5">Ready for deep work</div>
+      </div>
+      <button id="btn-sprint-close" type="button" class="btn btn-icon" style="width: 26px; height: 26px;" title="Close">&times;</button>
+    </div>
+
+    <div class="text-center py-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] mb-3">
+      <div id="sprint-timer-display" class="font-mono text-3xl font-bold tracking-tight">25:00</div>
+      <div id="sprint-drift-badge" class="text-[11px] font-semibold mt-1 hidden" style="color: var(--danger);">
+        Drift detected &mdash; return to focus!
+      </div>
+    </div>
+
+    <div class="grid grid-cols-4 gap-1.5 mb-3">
+      <button type="button" data-mins="15" class="seg-btn sprint-preset-btn border border-[var(--border)]">15m</button>
+      <button type="button" data-mins="25" class="seg-btn sprint-preset-btn active border border-[var(--border)]">25m</button>
+      <button type="button" data-mins="45" class="seg-btn sprint-preset-btn border border-[var(--border)]">45m</button>
+      <button type="button" data-mins="60" class="seg-btn sprint-preset-btn border border-[var(--border)]">60m</button>
+    </div>
+
+    <!-- PROCEDURAL WEB AUDIO SOUNDSCAPE SYNTHESIZER -->
+    <div class="pt-3 mb-3 border-t border-[var(--border)] space-y-2.5">
+      <div class="flex items-center justify-between">
+        <span class="eyebrow">Web Audio DSP Synth</span>
+        <span id="soundscape-dsp-label" class="font-mono text-[10px] text-[var(--text-muted)]">Idle</span>
+      </div>
+
+      <canvas
+        id="soundscape-viz"
+        width="278"
+        height="34"
+        class="w-full h-9 rounded-md bg-[var(--surface-2)] border border-[var(--border)] block"
+      ></canvas>
+
+      <div class="grid grid-cols-4 gap-1">
+        <button type="button" data-sound="off" class="seg-btn sound-mode-btn active border border-[var(--border)]" style="padding: 4px 6px; font-size: 11px;">Off</button>
+        <button type="button" data-sound="brown" class="seg-btn sound-mode-btn border border-[var(--border)]" style="padding: 4px 6px; font-size: 11px;">Brown</button>
+        <button type="button" data-sound="rain" class="seg-btn sound-mode-btn border border-[var(--border)]" style="padding: 4px 6px; font-size: 11px;">Rain</button>
+        <button type="button" data-sound="gamma" class="seg-btn sound-mode-btn border border-[var(--border)]" style="padding: 4px 6px; font-size: 11px;">40Hz</button>
+      </div>
+
+      <div class="flex items-center gap-2.5 text-[11px] text-[var(--text-muted)]">
+        <i data-lucide="volume-2" class="w-3.5 h-3.5 shrink-0"></i>
+        <input id="soundscape-volume" type="range" min="0" max="100" value="40" class="flex-1 accent-[var(--accent)] cursor-pointer" />
+        <span id="soundscape-vol-label" class="font-mono w-8 text-right">40%</span>
+      </div>
+    </div>
+
+    <div class="flex items-center justify-between text-xs mb-3 px-1">
+      <span class="text-[var(--text-secondary)]">Drift Shield Chime</span>
+      <label class="gf-switch">
+        <input id="sprint-drift-toggle" type="checkbox" checked />
+        <span class="gf-slider"></span>
+      </label>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <button id="btn-sprint-start" type="button" class="btn btn-focus flex-1">Start Sprint</button>
+      <button id="btn-sprint-reset" type="button" class="btn">Reset</button>
+    </div>
+  </div>
+
+  <!-- COMMAND PALETTE MODAL -->
+  <div id="cmd-backdrop" class="cmd-backdrop hidden">
+    <div class="cmd-modal" role="dialog" aria-label="Command Palette">
+      <div class="cmd-input-row">
+        <i data-lucide="terminal" class="w-4 h-4 text-[var(--accent)] shrink-0"></i>
+        <input id="cmd-input" type="text" class="cmd-input" placeholder="Type a command, view, range, synth, or action..." autocomplete="off" />
+        <span class="kbd">ESC</span>
+      </div>
+      <div id="cmd-list" class="cmd-list"></div>
+      <div class="cmd-footer">
+        <span><span class="kbd">&uarr;&darr;</span> Navigate &nbsp; <span class="kbd">Enter</span> Run</span>
+        <span>Shortcuts: <span class="kbd">1</span>-<span class="kbd">5</span> Views &middot; <span class="kbd">T</span> Theme</span>
+      </div>
+    </div>
   </div>
 
   <script src="/static/app.js"></script>
