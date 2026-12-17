@@ -8,6 +8,27 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
   <link rel="stylesheet" href="/static/styles.css" />
+  
+  <style>
+    .nback-flash-hit {
+      border-color: var(--focus) !important;
+      background: rgba(16, 185, 129, 0.2) !important;
+      color: var(--focus) !important;
+      box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.28);
+    }
+    .nback-flash-fa {
+      border-color: var(--danger) !important;
+      background: rgba(239, 68, 68, 0.2) !important;
+      color: var(--danger) !important;
+      box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.28);
+    }
+    .nback-flash-miss {
+      border-color: var(--leisure) !important;
+      background: rgba(245, 158, 11, 0.18) !important;
+      color: var(--leisure) !important;
+    }
+  </style>
+
 </head>
 <body>
   <div class="app-shell">
@@ -116,6 +137,11 @@
             <button type="button" data-range="week" class="seg-btn range-btn">7D</button>
             <button type="button" data-range="month" class="seg-btn range-btn">30D</button>
           </div>
+
+          <button id="btn-open-nback" type="button" class="sprint-pill" title="60-Second Dual N-Back Cognitive Warmup (W)">
+            <i data-lucide="brain" class="w-3.5 h-3.5 text-[var(--accent)]"></i>
+            <span>Warmup</span>
+          </button>
 
           <button id="btn-sprint" type="button" class="sprint-pill" title="Focus Sprint &amp; Procedural Soundscape">
             <i data-lucide="timer" class="w-3.5 h-3.5"></i>
@@ -902,6 +928,14 @@
       </label>
     </div>
 
+    <button id="btn-sprint-nback" type="button" class="btn w-full mb-2.5 justify-between">
+      <span class="inline-flex items-center gap-2">
+        <i data-lucide="brain" class="w-3.5 h-3.5 text-[var(--accent)]"></i>
+        <span>60s Dual N-Back Warmup</span>
+      </span>
+      <span class="kbd">W</span>
+    </button>
+
     <div class="flex items-center gap-2">
       <button id="btn-sprint-start" type="button" class="btn btn-focus flex-1">Start Sprint</button>
       <button id="btn-sprint-reset" type="button" class="btn">Reset</button>
@@ -923,6 +957,185 @@
       </div>
     </div>
   </div>
+  
+  <div id="nback-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+    <div class="w-full max-w-5xl max-h-[92vh] overflow-y-auto rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-2xl">
+      <div class="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 px-6 py-4 bg-[var(--surface)] border-b border-[var(--border)]">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] flex items-center justify-center text-[var(--accent)] shrink-0">
+            <i data-lucide="brain" class="w-4 h-4"></i>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 class="text-sm font-bold tracking-tight">60-Second Dual N-Back Warmup</h2>
+              <span id="nback-status-badge" class="tag-pill tag-accent font-mono">Ready &bull; 2-Back</span>
+              <span id="nback-recommended-badge" class="tag-pill font-mono">Recommended: 2-Back</span>
+            </div>
+            <p class="text-xs text-[var(--text-muted)] mt-0.5">Prime working memory before deep work. Press <span class="kbd">A</span> if position matches N steps ago, <span class="kbd">L</span> if letter matches.</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-nback-audio-mode" type="button" class="btn font-mono text-xs" title="Switch audio cue mode">Voice + Tone</button>
+          <button id="btn-nback-close" type="button" class="btn btn-icon" title="Close (Esc)">&times;</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 p-6">
+        <div class="lg:col-span-6 space-y-4">
+          <div class="grid grid-cols-4 gap-2">
+            <div class="p-2.5 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+              <div class="eyebrow">Timer</div>
+              <div id="nback-timer" class="font-mono text-base font-bold mt-0.5">60.0s</div>
+            </div>
+            <div class="p-2.5 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+              <div class="eyebrow">Trial</div>
+              <div id="nback-trial-counter" class="font-mono text-base font-bold mt-0.5">0 / 24</div>
+            </div>
+            <div class="p-2.5 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+              <div class="eyebrow">Accuracy</div>
+              <div id="nback-live-acc" class="font-mono text-base font-bold text-[var(--focus)] mt-0.5">--</div>
+            </div>
+            <div class="p-2.5 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+              <div class="eyebrow">Streak</div>
+              <div id="nback-live-streak" class="font-mono text-base font-bold text-[var(--accent)] mt-0.5">0</div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="seg-group">
+              <button type="button" data-nback-level="1" class="seg-btn">1-Back</button>
+              <button type="button" data-nback-level="2" class="seg-btn active">2-Back</button>
+              <button type="button" data-nback-level="3" class="seg-btn">3-Back</button>
+              <button type="button" data-nback-level="4" class="seg-btn">4-Back</button>
+            </div>
+            <button id="btn-nback-start" type="button" class="btn btn-primary">Start 60s Warmup</button>
+          </div>
+
+          <div class="flex items-center justify-center p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border)]">
+            <canvas id="nback-canvas" class="w-full max-w-[340px] aspect-square block"></canvas>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <button id="btn-nback-pos" type="button" disabled class="btn py-3 justify-between">
+              <span class="inline-flex items-center gap-2 font-semibold">
+                <i data-lucide="grid-3x3" class="w-4 h-4 text-[var(--accent)]"></i>
+                <span>Position Match</span>
+              </span>
+              <span class="kbd">A</span>
+            </button>
+            <button id="btn-nback-audio" type="button" disabled class="btn py-3 justify-between">
+              <span class="inline-flex items-center gap-2 font-semibold">
+                <i data-lucide="volume-2" class="w-4 h-4 text-[var(--accent)]"></i>
+                <span>Audio Match</span>
+              </span>
+              <span class="kbd">L</span>
+            </button>
+          </div>
+
+          <div id="nback-result-card" class="hidden p-4 rounded-xl bg-[var(--surface-2)] border border-[var(--accent-border)] space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="eyebrow text-[var(--accent)]">Warmup Complete</div>
+                <div class="flex items-baseline gap-2 mt-0.5">
+                  <span id="nback-result-score" class="font-mono text-2xl font-bold">0</span>
+                  <span class="text-xs text-[var(--text-muted)]">points</span>
+                </div>
+              </div>
+              <div id="nback-result-badges" class="flex flex-wrap items-center gap-1.5"></div>
+            </div>
+
+            <div id="nback-result-breakdown"></div>
+
+            <div class="pt-3 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="text-xs text-[var(--text-muted)]">Sprint:</span>
+                <select id="nback-sprint-mins" class="gf-select font-mono">
+                  <option value="15">15m</option>
+                  <option value="25" selected>25m</option>
+                  <option value="45">45m</option>
+                  <option value="60">60m</option>
+                </select>
+                <button id="btn-nback-launch-sprint" type="button" class="btn btn-focus">Start Focus Sprint</button>
+              </div>
+              <button id="btn-nback-play-again" type="button" class="btn">Run Again</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-6 space-y-4">
+          <div class="grid grid-cols-3 gap-2">
+            <div class="p-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+              <div class="eyebrow">Best Score</div>
+              <div id="nback-stat-best-score" class="font-mono text-base font-bold text-[var(--accent)] mt-1">0</div>
+              <div class="text-[11px] text-[var(--text-muted)] mt-0.5">All-time peak</div>
+            </div>
+            <div class="p-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+              <div class="eyebrow">Best Accuracy</div>
+              <div id="nback-stat-best-acc" class="font-mono text-base font-bold text-[var(--focus)] mt-1">0%</div>
+              <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Combined max</div>
+            </div>
+            <div class="p-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+              <div class="eyebrow">Mastered</div>
+              <div id="nback-stat-mastered" class="font-mono text-base font-bold mt-1">None</div>
+              <div class="text-[11px] text-[var(--text-muted)] mt-0.5">75%+ threshold</div>
+            </div>
+            <div class="p-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+              <div class="eyebrow">Warmup Streak</div>
+              <div id="nback-stat-streak" class="font-mono text-base font-bold mt-1">0 days</div>
+              <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Consecutive days</div>
+            </div>
+            <div class="p-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+              <div class="eyebrow">Fastest RT</div>
+              <div id="nback-stat-fastest-rt" class="font-mono text-base font-bold mt-1">--</div>
+              <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Avg hit latency</div>
+            </div>
+            <div class="p-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]">
+              <div class="eyebrow">Runs / Trend</div>
+              <div id="nback-stat-sessions" class="font-mono text-base font-bold mt-1">0</div>
+              <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Saved in SQLite</div>
+            </div>
+          </div>
+
+          <div class="p-4 rounded-xl bg-[var(--surface-2)] border border-[var(--border)] space-y-2">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">Accuracy Curve (Last 30 Runs)</h3>
+              <span class="font-mono text-[10px] text-[var(--text-muted)]">Combined / Pos / Audio</span>
+            </div>
+            <div class="relative h-44 flex items-center justify-center">
+              <canvas id="nback-curve-chart" class="hidden"></canvas>
+              <div id="nback-curve-empty" class="text-xs text-[var(--text-muted)] text-center px-4">
+                Complete a warmup to plot your working-memory accuracy curve.
+              </div>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-[var(--surface-2)] border border-[var(--border)] overflow-hidden">
+            <div class="px-4 py-2.5 border-b border-[var(--border)] flex items-center justify-between">
+              <h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">Recent Warmups</h3>
+              <span class="font-mono text-[10px] text-[var(--text-muted)]">SQLite History</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="gf-table">
+                <thead>
+                  <tr>
+                    <th>When</th>
+                    <th>Level</th>
+                    <th>Accuracy</th>
+                    <th>Score</th>
+                    <th>Flow</th>
+                    <th class="text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="nback-history-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/dual_nback.js"></script>
 
   <script src="/static/app.js"></script>
 </body>

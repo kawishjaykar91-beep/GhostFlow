@@ -39,6 +39,13 @@ from core.rule_packs import (
     preview_rule_pack_import,
 )
 
+from core.cognitive import (
+    delete_cognitive_session,
+    get_dual_nback_stats,
+    mark_session_launched_sprint,
+    record_dual_nback_session,
+)
+
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 
 ALLOWED_RULE_TYPES = {"app", "domain", "content_id", "channel"}
@@ -97,6 +104,23 @@ class RulePackImportPayload(BaseModel):
     pack: dict[str, Any]
     strategy: str = "overwrite"
     import_productive_categories: bool = False
+
+
+class DualNBackSessionPayload(BaseModel):
+    n_level: int = 2
+    duration_sec: float = 60.0
+    started_at: float | None = None
+    completed_at: float | None = None
+    trials_total: int = 20
+    pos_hits: int = 0
+    pos_misses: int = 0
+    pos_false_alarms: int = 0
+    audio_hits: int = 0
+    audio_misses: int = 0
+    audio_false_alarms: int = 0
+    avg_reaction_ms: float = 0.0
+    meta: dict[str, Any] | None = None
+
 
 def _fmt_short_min(seconds: float) -> str:
     mins = max(1, int(round(seconds / 60.0)))
@@ -1388,6 +1412,34 @@ def api_delete_snapshot(filename: str):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+@app.get("/api/cognitive/nback/stats")
+def api_nback_stats(limit: int = Query(30, ge=5, le=100)):
+    return get_dual_nback_stats(limit=limit)
+
+
+@app.post("/api/cognitive/nback/sessions")
+def api_record_nback_session(payload: DualNBackSessionPayload):
+    try:
+        result = record_dual_nback_session(payload.model_dump(exclude_none=True))
+        return {"ok": True, **result}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/cognitive/nback/sessions/{session_id}/sprint")
+def api_mark_nback_sprint(session_id: int):
+    updated = mark_session_launched_sprint(session_id)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {"ok": True, "session_id": session_id, "launched_sprint": True}
+
+
+@app.delete("/api/cognitive/nback/sessions/{session_id}")
+def api_delete_nback_session(session_id: int):
+    deleted = delete_cognitive_session(session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {"ok": True, "deleted": True}
 
 @app.websocket("/ws/extension")
 async def extension_ws(websocket: WebSocket):

@@ -1252,8 +1252,10 @@ function getCommandList() {
     { group: "DSP Synth", label: "Soundscape: 40Hz Gamma Binaural", shortcut: "Audio", run: () => setSoundscapeMode("gamma") },
     { group: "DSP Synth", label: "Mute Procedural Soundscape", shortcut: "Audio", run: () => setSoundscapeMode("off") },
 
+    { group: "Warmup", label: "Launch 60s Dual N-Back Cognitive Warmup", shortcut: "W", run: () => window.GhostFlowNBack?.open() },
+
     { group: "Focus Sprint", label: "Start 25m Focus Sprint", shortcut: "Sprint", run: () => startSprint(25) },
-    { group: "Focus Sprint", label: "Start 45m Deep Work Sprint", shortcut: "Sprint", run: () => startSprint(45) },
+    
     {
       group: "Focus Sprint",
       label: sprint.running ? "Pause Active Focus Sprint" : "Resume Focus Sprint",
@@ -3320,6 +3322,16 @@ function setupEvents() {
   document.getElementById("btn-sprint-close")?.addEventListener("click", () => {
     sprintPopover?.classList.add("hidden");
   });
+
+  document.getElementById("btn-open-nback")?.addEventListener("click", () => {
+    sprintPopover?.classList.add("hidden");
+    window.GhostFlowNBack?.open();
+  });
+  document.getElementById("btn-sprint-nback")?.addEventListener("click", () => {
+    sprintPopover?.classList.add("hidden");
+    window.GhostFlowNBack?.open();
+  });
+
   document.querySelectorAll(".sprint-preset-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const mins = parseInt(btn.dataset.mins, 10) || 25;
@@ -3376,7 +3388,11 @@ function setupEvents() {
   });
 
   // Global keyboard shortcuts + secret "ghost" listener
-  document.addEventListener("keydown", (e) => {
+document.addEventListener("keydown", (e) => {
+    if (window.GhostFlowNBack?.isOpen()) {
+      return;
+    }
+
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       if (cmdOpen) closeCommandPalette();
@@ -3417,7 +3433,6 @@ function setupEvents() {
       return;
     }
 
-    // Secret rolling word buffer ("ghost")
     if (e.key.length === 1 && /[a-z]/i.test(e.key)) {
       secretKeyBuffer = (secretKeyBuffer + e.key.toLowerCase()).slice(-5);
       if (secretKeyBuffer === "ghost") {
@@ -3441,6 +3456,10 @@ function setupEvents() {
     } else if (e.key.toLowerCase() === "t") {
       e.preventDefault();
       toggleTheme();
+    } else if (e.key.toLowerCase() === "w") {
+      e.preventDefault();
+      sprintPopover?.classList.add("hidden");
+      window.GhostFlowNBack?.open();
     }
   });
 
@@ -3688,6 +3707,18 @@ document.addEventListener("DOMContentLoaded", () => {
   renderSoundscapeUI();
   drawIdleOscilloscope();
   setupEvents();
+
+  window.GhostFlowNBack?.init({
+    showToast,
+    onLaunchSprint: (mins) => {
+      document.querySelectorAll(".sprint-preset-btn").forEach((b) => {
+        b.classList.toggle("active", parseInt(b.dataset.mins, 10) === mins);
+      });
+      startSprint(mins);
+      document.getElementById("sprint-popover")?.classList.remove("hidden");
+    },
+  });
+  
   fetchStatus();
   fetchSummary();
   loadSettingsUI();
